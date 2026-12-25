@@ -1,7 +1,7 @@
-import math
-import numpy as np
-import networkx as nx
-from scipy.stats import norm
+import math   # type: ignore
+import numpy as np   # type: ignore
+import networkx as nx   # type: ignore
+from scipy.stats import norm   # type: ignore
 
 
 def run_pert_and_monte_carlo(tasks_pert, edges_dag, deadline, n_sim=50000, seed=42):

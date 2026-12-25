@@ -1,7 +1,7 @@
-import math
-import numpy as np
-import networkx as nx
-from scipy.optimize import linprog
+import math   # type: ignore
+import numpy as np   # type: ignore
+import networkx as nx   # type: ignore
+from scipy.optimize import linprog   # type: ignore
 
 
 class GeneralizedCPM:
