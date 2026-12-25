@@ -1,6 +1,7 @@
 """FastAPI REST service exposing ProjectCPM core algorithms (F1-F7, R2, R6)."""
 
 from __future__ import annotations
+from typing import NoReturn
 
 from dataclasses import asdict
 from typing import Any
@@ -74,7 +75,7 @@ def _sample_project_payload() -> dict[str, Any]:
     }
 
 
-def _raise_422(exc: Exception) -> None:
+def _raise_422(exc: Exception) -> NoReturn:
     if isinstance(exc, ValidationError):
         raise HTTPException(status_code=422, detail={"errors": exc.errors}) from exc
     raise HTTPException(status_code=422, detail={"errors": [str(exc)]}) from exc

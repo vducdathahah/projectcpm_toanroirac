@@ -75,14 +75,14 @@ class CrashingRequest(BaseModel):
 class RCPSPRequest(BaseModel):
     project: ProjectIn
     method: Literal["serial", "parallel", "best"] = "best"
-    priority_rule: str = "LFT"
+    priority_rule: Literal["LFT", "LST", "EFT", "EST", "MTS", "GRPW"] = "LFT"
     use_fbi: bool = True
 
 
 class PSPLIBRequest(BaseModel):
     content: str = Field(min_length=1)
     method: Literal["serial", "parallel", "best"] = "best"
-    priority_rule: str = "LFT"
+    priority_rule: Literal["LFT", "LST", "EFT", "EST", "MTS", "GRPW"] = "LFT"
     use_fbi: bool = True
 
 
