@@ -6,3 +6,4 @@
 4. Lean 4 (M6): hinh thuc hoa dinh ly T2 trong lean/.
 5. Git workflow: khong push thang vao main; tao nhanh moi, mo Pull Request va cho it nhat 1 thanh vien khac duyet.
 6. Du lieu ngau nhien: moi script sinh du lieu co dinh seed (mac dinh 42).
+7. Chi tiet mo hinh M1 va chung minh T1-T2 xem tai docs/m1_theory_t1_t2.md; chung minh T3-T4 xem tai docs/t3_t4_proofs.md.
