@@ -77,12 +77,12 @@ theorem TightCritPath.append {s : CPMSchedule} {a m b : Nat} {p q : List Nat}
     (hp : TightCritPath s a m p) (hq : TightCritPath s m b q) :
     TightCritPath s a b (p ++ q.tail) := by
   induction hp with
-  | single v _ =>
+  | single _ _ =>
     cases hq with
     | single _ hcrit =>
-      simpa using TightCritPath.single v hcrit
-    | cons _ v2 z2 rest hcrit hedge htail =>
-      simpa using TightCritPath.cons v v2 z2 rest hcrit hedge htail
+      exact TightCritPath.single _ hcrit
+    | cons _ _ _ _ hcrit hedge htail =>
+      exact TightCritPath.cons _ _ _ _ hcrit hedge htail
   | cons u v _ rest hcrit hedge _ ih =>
     simp only [List.cons_append]
     exact TightCritPath.cons u v b (rest ++ q.tail) hcrit hedge (ih hq)
