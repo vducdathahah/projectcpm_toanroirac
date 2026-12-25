@@ -1,0 +1,7 @@
+
+name = "projectcpm_lean"
+version = "0.1.0"
+defaultTargets = ["ProjectCPM"]
+
+[[lean_lib]]
+name = "ProjectCPM"

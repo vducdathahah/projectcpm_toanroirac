@@ -250,8 +250,9 @@ def solve_cpm(
     ef = [0.0] * n
     T = 0.0
     for u in topo_idx:
-        if fixed_arr is not None and fixed_arr[u] is not None:
-            es_u = fixed_arr[u]  # type: ignore[assignment]
+        fv = fixed_arr[u] if fixed_arr is not None else None
+        if fv is not None:
+            es_u = fv
         else:
             es_u = rel_arr[u]
             pu = pred_u[u]
@@ -271,8 +272,9 @@ def solve_cpm(
     ls = [0.0] * n
     lf = [0.0] * n
     for u in reversed(topo_idx):
-        if fixed_arr is not None and fixed_arr[u] is not None:
-            ls_u = fixed_arr[u]  # type: ignore[assignment]
+        fv = fixed_arr[u] if fixed_arr is not None else None
+        if fv is not None:
+            ls_u = fv
             ls[u] = ls_u
             lf[u] = ls_u + durs[u]
         else:
