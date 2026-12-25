@@ -192,5 +192,8 @@ def api_rcpsp_psplib(req: PSPLIBRequest) -> dict[str, Any]:
             use_fbi=req.use_fbi,
         )
         return asdict(res)
-    except (ValidationError, ValueError) as exc:
-        _raise_422(exc)
+    except (ValidationError, ValueError, StopIteration, IndexError, KeyError) as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={"errors": [f"Nội dung PSPLIB (.sm) không hợp lệ: {exc}"]},
+        ) from exc

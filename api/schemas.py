@@ -13,11 +13,11 @@ class TaskIn(BaseModel):
     id: int
     name: str = Field(min_length=1)
     duration: float = Field(ge=0)
-    optimistic: Optional[float] = None
-    most_likely: Optional[float] = None
-    pessimistic: Optional[float] = None
-    crash_duration: Optional[float] = None
-    crash_cost_per_unit: float = 0.0
+    optimistic: Optional[float] = Field(default=None, ge=0)
+    most_likely: Optional[float] = Field(default=None, ge=0)
+    pessimistic: Optional[float] = Field(default=None, ge=0)
+    crash_duration: Optional[float] = Field(default=None, ge=0)
+    crash_cost_per_unit: float = Field(default=0.0, ge=0)
     resources: list[int] = Field(default_factory=list)
 
 
@@ -63,7 +63,7 @@ class PERTRequest(BaseModel):
     n_samples: int = Field(default=5000, ge=100, le=200000)
     seed: int = 42
     distribution: Literal["beta_pert", "triangular"] = "beta_pert"
-    deadline: Optional[float] = None
+    deadline: Optional[float] = Field(default=None, ge=0)
     n_bins: int = Field(default=25, ge=5, le=100)
 
 
