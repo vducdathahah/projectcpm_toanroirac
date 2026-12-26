@@ -1,5 +1,62 @@
 # Chứng minh các Định lý T3 và T4 — ProjectCPM
+## Định lý T3 — Độ phức tạp bài toán đường đi dài nhất (Đồ thị tổng quát vs. DAG)
 
+### 1. Phát biểu
+1. **Trên đồ thị có hướng tổng quát** $G = (V, E)$ (có thể chứa chu trình) với trọng số cạnh dương $w(e) \ge 0$, bài toán tìm **đường đi đơn (simple path) dài nhất** (Longest Simple Path — LSP) là **NP-khó** (phiên bản quyết định là **NP-đầy đủ**).
+2. **Trên đồ thị có hướng không chu trình (DAG)** $G = (J, A)$ của mạng công việc CPM với thời lượng $d_j \ge 0$ (hoặc trọng số cạnh bất kỳ), bài toán tìm đường đi dài nhất giải chính xác trong thời gian tuyến tính **$O(|J| + |A|)$**.
+
+> *Lưu ý vì sao xét đường đi đơn:* Nếu cho phép lặp đỉnh (walk) trên đồ thị có chu trình trọng số dương, ta có thể đi vòng quanh chu trình vô hạn lần nên độ dài cực đại là $+\infty$ (không xác định; trong lập lịch dự án, chu trình phụ thuộc cũng làm bài toán vô nghiệm). Ràng buộc *đường đi đơn* khiến bài toán xác định nhưng trở nên NP-khó.
+
+### 2. Chứng minh trên đồ thị tổng quát là NP-khó (giảm từ Hamiltonian Path)
+Xét phiên bản quyết định của bài toán:
+- **Hamiltonian Path (HP):** Cho đồ thị có hướng $G = (V, E)$ với $|V| = n \ge 1$. Hỏi có tồn tại đường đi đơn đi qua mỗi đỉnh của $V$ đúng một lần hay không? *(Đã biết HP là NP-đầy đủ.)*
+- **Longest Simple Path (LSP):** Cho đồ thị có hướng $G' = (V', E')$, hàm trọng số cạnh $w: E' \to \mathbb{Z}_{\ge 0}$ và số nguyên $k$. Hỏi có tồn tại đường đi đơn trong $G'$ có tổng trọng số $\ge k$ hay không?
+
+**Thuộc NP:** Cho trước một dãy đỉnh $(v_1, \dots, v_m)$, ta kiểm tra trong thời gian đa thức $O(|V'| + |E'|)$ rằng các đỉnh đôi một khác nhau, mỗi cặp $(v_i, v_{i+1}) \in E'$ và $\sum_{i=1}^{m-1} w(v_i, v_{i+1}) \ge k$.
+
+**Giảm đa thức ($\text{HP} \le_p \text{LSP}$):** Cho thực thể $(G = (V, E))$ của HP với $n = |V|$:
+- Giữ nguyên đồ thị $G' = G$.
+- Gán mọi trọng số cạnh $w(e) = 1$ với mọi $e \in E$.
+- Đặt ngưỡng $k = n - 1$.
+
+Phép biến đổi chạy trong thời gian tuyến tính $O(|V| + |E|)$.
+
+**Chứng minh tính tương đương:**
+- $(\Rightarrow)$ Nếu $G$ có đường đi Hamilton $v_1 \to v_2 \to \dots \to v_n$, đây là một đường đi đơn gồm đúng $n - 1$ cạnh, do đó có tổng trọng số $n - 1 = k$. Vậy thực thể LSP trả lời **Có**.
+- $(\Leftarrow)$ Ngược lại, nếu $G'$ có đường đi đơn $P$ có tổng trọng số $\ge n - 1$, vì mỗi cạnh nặng $1$ nên $P$ có ít nhất $n - 1$ cạnh, tức là chứa ít nhất $n$ đỉnh. Do $P$ là đường đi đơn và $|V| = n$, $P$ không thể chứa quá $n$ đỉnh. Vậy $P$ đi qua mỗi đỉnh của $V$ đúng một lần — tức là một đường đi Hamilton của $G$.
+
+Vì $\text{HP}$ là NP-đầy đủ nên phiên bản quyết định của LSP là **NP-đầy đủ**, suy ra phiên bản tối ưu tìm đường đi đơn dài nhất trên đồ thị tổng quát là **NP-khó**.
+
+*(Nhận xét: Đổi dấu toàn bộ trọng số $w'(e) = -w(e)$ biến đường đi đơn dài nhất thành đường đi đơn ngắn nhất khi có chu trình âm, nên bài toán đường đi đơn ngắn nhất tổng quát có trọng số âm cũng NP-khó; vì vậy các thuật toán kiểu Dijkstra/Bellman-Ford không giải được LSP tổng quát.)*
+
+### 3. Chứng minh trên DAG giải trong thời gian tuyến tính $O(|J| + |A|)$
+Với mạng công việc Activity-on-Node (AoN) là một DAG $G = (J, A)$, thời lượng $d_j \ge 0$ (với mọi $j \in J$):
+
+**Chìa khóa cấu trúc:** Do $G$ không có chu trình có hướng:
+1. Mọi lối đi (walk) đều tự động là đường đi đơn (không thể lặp lại đỉnh).
+2. Tồn tại một **thứ tự tôpô (topological ordering)** $\pi = (v_1, v_2, \dots, v_{|J|})$ sao cho với mọi cung $(u, v) \in A$, đỉnh $u$ đứng trước $v$ trong $\pi$.
+
+**Quy hoạch động (Forward Pass):**
+Đặt $ES(v)$ là thời điểm bắt đầu sớm nhất và $EF(v) = ES(v) + d_v$ là thời điểm kết thúc sớm nhất của công việc $v$. Duyệt $v$ lần lượt theo thứ tự tôpô $\pi$:
+$$
+ES(v) = \begin{cases}
+0, & \text{nếu } \mathrm{Pred}(v) = \emptyset, \\
+\max_{(u, v) \in A} EF(u), & \text{ngược lại,}
+\end{cases}
+\qquad EF(v) = ES(v) + d_v.
+$$
+*(Đối với bài toán trọng số trên cung $w(u, v)$, công thức tương đương là $\mathrm{dist}(v) = \max_{(u, v) \in A} (\mathrm{dist}(u) + w(u, v))$, với $\mathrm{dist}(v) = 0$ khi $\mathrm{Pred}(v) = \emptyset$.)*
+
+**Chứng minh tính đúng đắn (quy nạp mạnh theo vị trí $i$ trong $\pi$):**
+- *Cơ sở ($i = 1$):* Đỉnh $v_1$ không có đỉnh tiền nhiệm ($\mathrm{Pred}(v_1) = \emptyset$), nên đường đi duy nhất kết thúc tại $v_1$ chỉ gồm chính $v_1$, cho $ES(v_1) = 0$ và $EF(v_1) = d_{v_1}$ là chính xác.
+- *Bước quy nạp:* Giả sử với mọi $k < i$, $EF(v_k)$ đúng bằng độ dài lớn nhất của một đường đi kết thúc tại $v_k$ (tính cả $d_{v_k}$). Xét $v_i$: nếu $\mathrm{Pred}(v_i) = \emptyset$ thì hiển nhiên $ES(v_i) = 0$, $EF(v_i) = d_{v_i}$. Nếu $\mathrm{Pred}(v_i) \ne \emptyset$, mọi đường đi kết thúc tại $v_i$ có độ dài $> d_{v_i}$ đều phải đi vào $v_i$ qua một cung cuối $(u, v_i) \in A$. Do tính chất thứ tự tôpô, $u = v_k$ với $k < i$. Gỡ $v_i$ ta được đường đi kết thúc tại $u$ dài tối đa $EF(u)$ (theo giả thiết quy nạp); ngược lại, nối thêm $(u, v_i)$ vào đường đi tối ưu của $u$ luôn tạo đường đi hợp lệ (vì đồ thị không có chu trình) dài $EF(u) + d_{v_i}$. Lấy cực đại theo mọi $(u, v_i) \in A$ suy ra $ES(v_i)$ và $EF(v_i)$ đạt đúng giá trị lớn nhất.
+
+**Đánh giá độ phức tạp thời gian và bộ nhớ:**
+- *Tìm thứ tự tôpô (Kahn hoặc DFS):* Mỗi đỉnh được đưa vào và lấy ra khỏi hàng đợi đúng $1$ lần ($O(|J|)$), mỗi cung được xét giảm bậc vào đúng $1$ lần ($O(|A|)$) $\Rightarrow O(|J| + |A|)$.
+- *Lượt Forward Pass (và đối xứng là Backward Pass cho $LS, LF$):* Duyệt qua từng đỉnh $v \in J$ theo $\pi$ ($O(|J|)$), mỗi cung $(u, v) \in A$ được cập nhật giá trị cực đại đúng $1$ lần ($O(|A|)$) $\Rightarrow O(|J| + |A|)$.
+- **Tổng thời gian:** $O(|J| + |A|)$. **Bộ nhớ:** $O(|J| + |A|)$ khi lưu đồ thị bằng danh sách kề.
+
+*(Liên hệ phần mở rộng T5: Khi bổ sung ràng buộc tổng quát FS/SS/FF/SF kèm max-lag làm đồ thị ràng buộc có thể xuất hiện chu trình, thứ tự tôpô không còn tồn tại và hệ thống chuyển sang Bellman-Ford với độ phức tạp $O(|J| \cdot |A|)$.)*
 *(Tiếp nối `docs/m1_theory_t1_t2.md` theo chuẩn ký hiệu M1; hỗ trợ độ trễ FS $\ell_{uv}$, trường hợp chuẩn $\ell_{uv} = 0$.)*
 
 ## 1. Định lý T3 — Dự trữ toàn phần ($TF$), dự trữ tự do ($FF$) và độ nhạy tiến độ
