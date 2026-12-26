@@ -1,3 +1,0 @@
-on:
-  push:
-    branches: ["feat/mutation-r3"]
