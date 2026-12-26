@@ -1,0 +1,150 @@
+name: Mutation Testing (R3 - mutmut)
+
+on:
+  push:
+    branches: ["feat/mutation-r3"]
+
+permissions:
+  contents: read
+
+jobs:
+  mutmut-r3:
+    name: Run mutmut on core module (R3)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r api/requirements.txt pytest hypothesis httpx "mutmut<3"
+
+      - name: Check environment & baseline pytest
+        run: |
+          python --version
+          mutmut --version
+          ls -la tests/
+          PYTHONPATH=. python -m pytest -q --no-header
+
+      - name: Run mutmut & build Markdown report
+        env:
+          TARGET: ${{ github.event.inputs.target_path || 'core/cpm.py' }}
+          PYTHONPATH: .
+        run: |
+          set +e
+          mutmut run \
+            --paths-to-mutate="$TARGET" \
+            --tests-dir=tests/ \
+            --runner="python -m pytest -x -q --no-header" \
+            2>&1 | tee mutmut_run.log
+          RUN_RC=${PIPESTATUS[0]}
+          echo "mutmut run exit code: $RUN_RC"
+
+          mutmut results 2>&1 | tee mutmut_results.log
+
+          python - "$TARGET" <<'PY' > mutation_summary.md
+          import datetime, os, platform, re, sqlite3, subprocess, sys
+
+          target = sys.argv[1]
+          run_log = open("mutmut_run.log", encoding="utf-8", errors="replace").read()
+          res_log = open("mutmut_results.log", encoding="utf-8", errors="replace").read()
+
+          def grab(label: str) -> int:
+              m = re.search(rf"^{re.escape(label)}[^\n]*\((\d+)\)", res_log, flags=re.IGNORECASE | re.MULTILINE)
+              return int(m.group(1)) if m else 0
+
+          counts = {}
+          if os.path.exists(".mutmut-cache"):
+              try:
+                  conn = sqlite3.connect(".mutmut-cache")
+                  rows = conn.execute("SELECT status, COUNT(*) FROM mutant GROUP BY status").fetchall()
+                  counts = {str(k): int(v) for k, v in rows}
+                  conn.close()
+              except Exception:
+                  counts = {}
+
+          if counts:
+              killed = counts.get("ok_killed", 0)
+              survived = counts.get("bad_survived", 0)
+              timeout = counts.get("bad_timeout", 0)
+              suspicious = counts.get("ok_suspicious", 0)
+              skipped = counts.get("skipped", 0)
+              untested = counts.get("untested", 0)
+              total = sum(counts.values())
+          else:
+              survived = grab("Survived")
+              timeout = grab("Timeout")
+              suspicious = grab("Suspicious")
+              skipped = grab("Skipped")
+              untested = grab("Untested")
+              pairs = re.findall(r"(\d+)/(\d+)\s+(?:🎉|⏰|🤔|🙁|🔇)", run_log)
+              total = int(pairs[-1][1]) if pairs else 0
+              killed = max(0, total - survived - timeout - suspicious - skipped - untested) if total else 0
+
+          survived_ids = []
+          in_surv = False
+          for line in res_log.splitlines():
+              if re.match(r"^survived\b", line.strip(), flags=re.IGNORECASE):
+                  in_surv = True
+                  continue
+              if in_surv:
+                  if re.match(r"^(timeout|suspicious|skipped|untested|killed)\b", line.strip(), flags=re.IGNORECASE):
+                      break
+                  if line.strip().startswith("----"):
+                      continue
+                  for tok in re.split(r"[,\s]+", line.strip()):
+                      if tok.isdigit():
+                          survived_ids.append(tok)
+                      elif "-" in tok and len(tok.split("-")) == 2 and all(p.isdigit() for p in tok.split("-")):
+                          a, b = map(int, tok.split("-"))
+                          survived_ids.extend(str(i) for i in range(a, min(b + 1, a + 10)))
+
+          denom = total - skipped - untested
+          score = (killed / denom * 100.0) if denom > 0 else 0.0
+          mutmut_ver = subprocess.run(["mutmut", "--version"], capture_output=True, text=True).stdout.strip() or "unknown"
+          ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+
+          print(f"# Kết quả Thực nghiệm R3: Mutation Testing (`{target}`)")
+          print()
+          print("## 1. Thông tin tái lập (R4, R5)")
+          print("| Thông số | Giá trị |")
+          print("|---|---|")
+          print(f"| Run Timestamp | {ts} |")
+          print(f"| OS | {platform.platform()} |")
+          print(f"| CPU Cores | {os.cpu_count()} |")
+          print(f"| Python | {platform.python_version()} |")
+          print(f"| Tool | `{mutmut_ver}` |")
+          print(f"| Runner | `python -m pytest -x -q --no-header` (`tests/`) |")
+          print()
+          print("## 2. Tổng hợp kết quả Mutation Testing")
+          print("| Chỉ số | Số lượng |")
+          print("|---|---:|")
+          print(f"| Tổng số mutant sinh ra | {total} |")
+          print(f"| Bị tiêu diệt (Killed) | {killed} |")
+          print(f"| Sống sót (Survived) | {survived} |")
+          print(f"| Timeout | {timeout} |")
+          print(f"| Suspicious | {suspicious} |")
+          print(f"| Skipped | {skipped} |")
+          print(f"| Untested | {untested} |")
+          print(f"| **Mutation Score** (`Killed / (Total - Skipped - Untested)`) | **{score:.2f}%** |")
+          print()
+          if survived_ids:
+              print("## 3. Một số mutant sống sót tiêu biểu (tối đa 5)")
+              for mid in survived_ids[:5]:
+                  print(f"### Mutant #{mid}")
+                  diff = subprocess.run(["mutmut", "show", mid], capture_output=True, text=True).stdout.strip()
+                  print("```diff")
+                  print(diff)
+                  print("```")
+                  print()
+          PY
+
+          cat mutation_summary.md >> "$GITHUB_STEP_SUMMARY"
+          echo "=== MARKDOWN REPORT (copy vao experiments/results_r3_mutation.md) ==="
+          cat mutation_summary.md
+          echo "=== RAW mutmut results ==="
+          cat mutmut_results.log
