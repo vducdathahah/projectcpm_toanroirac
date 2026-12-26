@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from "react";
 import { ResourceCapacity, ScheduledTask, ScheduleMode } from "../types/project";
-import { buildDailyUsage } from "../data/mockFixtures";
+import { computeDailyUsage } from "../api/adapters";
 import { AlertCircle, BarChart3, CheckCircle2 } from "lucide-react";
 
 interface ResourceChartProps {
@@ -16,11 +16,23 @@ export const ResourceChart: React.FC<ResourceChartProps> = ({
   mode,
   onModeChange,
 }) => {
-  const [selectedResource, setSelectedResource] = useState(capacities[0].name);
+  const [selectedResource, setSelectedResource] = useState(capacities[0]?.name ?? "");
   const [selectedDay, setSelectedDay] = useState<number | null>(null);
 
-  const activeCap = capacities.find((c) => c.name === selectedResource) ?? capacities[0];
-  const dailyRows = useMemo(() => buildDailyUsage(tasks, mode), [tasks, mode]);
+  const activeCap: ResourceCapacity | undefined =
+    capacities.find((c) => c.name === selectedResource) ?? capacities[0];
+  const dailyRows = useMemo(
+    () => computeDailyUsage(tasks, capacities, mode),
+    [tasks, capacities, mode]
+  );
+
+  if (!activeCap) {
+    return (
+      <div className="bg-white border border-slate-200 rounded-xl p-6 text-xs text-slate-500">
+        Dự án chưa khai báo ràng buộc tài nguyên.
+      </div>
+    );
+  }
 
   const overloadedDays = dailyRows.filter(
     (r) => (r.usage[activeCap.name] ?? 0) > activeCap.capacity
