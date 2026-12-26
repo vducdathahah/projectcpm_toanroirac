@@ -1,6 +1,6 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { ConflictError, Dependency, ScheduledTask } from "../types/project";
-import { INITIAL_NODE_POSITIONS } from "../data/mockFixtures";
+import { computeLayeredPositions } from "../api/adapters";
 import { AlertTriangle, GitFork, RotateCcw, ZoomIn, ZoomOut } from "lucide-react";
 
 interface NetworkDiagramProps {
@@ -21,9 +21,13 @@ export const NetworkDiagram: React.FC<NetworkDiagramProps> = ({
   selectedTaskId,
   onSelectTask,
 }) => {
-  const [positions, setPositions] = useState<Record<string, { x: number; y: number }>>(
-    INITIAL_NODE_POSITIONS
-  );
+  const [positions, setPositions] = useState<Record<string, { x: number; y: number }>>(() =>
+  computeLayeredPositions(tasks, dependencies)
+);
+const taskLayoutKey = tasks.map((t) => t.id).join("|");
+useEffect(() => {
+  setPositions(computeLayeredPositions(tasks, dependencies));
+}, [taskLayoutKey]);
   const [zoom, setZoom] = useState(0.88);
   const [pan, setPan] = useState({ x: 20, y: 20 });
   const [draggingNode, setDraggingNode] = useState<string | null>(null);
@@ -124,7 +128,7 @@ export const NetworkDiagram: React.FC<NetworkDiagramProps> = ({
   };
 
   const resetView = () => {
-    setPositions(INITIAL_NODE_POSITIONS);
+    setPositions(computeLayeredPositions(tasks, dependencies));
     setZoom(0.88);
     setPan({ x: 20, y: 20 });
   };
