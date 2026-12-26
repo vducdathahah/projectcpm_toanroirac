@@ -273,3 +273,97 @@ def test_validators_error_cases_r6() -> None:
         Project("DupEdge", [Task(1, "A", 2), Task(2, "B", 3)], edges=[PrecedenceEdge(1, 2), PrecedenceEdge(1, 2)])
     )
     assert rep_dup_edge.valid and len(rep_dup_edge.warnings) == 1
+from pathlib import Path
+
+from core import solve_stochastic_rcpsp
+from core.io_psplib import (
+    dict_to_project,
+    generate_random_dag_project,
+    load_project_json,
+    parse_psplib_sm,
+    project_to_dict,
+    save_project_json,
+)
+
+_MINI_PSPLIB_SM = """\
+jobs (incl. supersource/sink ):  4
+horizon                       :  10
+RESOURCES
+  - renewable                 :  2   R
+PRECEDENCE RELATIONS:
+jobnr.    #modes  #successors   successors
+   1        1          2           2  3
+   2        1          1           4
+   3        1          1           4
+   4        1          0
+************************************************************************
+REQUESTS/DURATIONS:
+jobnr. mode duration  R 1  R 2
+------------------------------------------------------------------------
+   1    1      0       0    0
+   2    1      3       2    1
+   3    1      2       1    2
+   4    1      0       0    0
+************************************************************************
+RESOURCEAVAILABILITIES:
+  R 1  R 2
+    4    3
+"""
+
+
+def test_io_psplib_and_json_roundtrip(tmp_path: Path) -> None:
+    inst_inline = parse_psplib_sm(_MINI_PSPLIB_SM)
+    assert inst_inline.num_jobs == 4
+    assert inst_inline.durations == [0, 3, 2, 0]
+    assert inst_inline.capacities == [4, 3]
+    assert inst_inline.successors == [[1, 2], [3], [3], []]
+
+    sm_file = tmp_path / "mini.sm"
+    sm_file.write_text(_MINI_PSPLIB_SM, encoding="utf-8")
+    inst_file = parse_psplib_sm(sm_file)
+    assert inst_file.name == "mini"
+    assert solve_rcpsp(inst_file, method="best", use_fbi=True).feasible
+
+    sample = _sample_project_10()
+    data = project_to_dict(sample)
+    rebuilt = dict_to_project(data)
+    assert len(rebuilt.tasks) == len(sample.tasks)
+    assert len(rebuilt.edges) == len(sample.edges)
+
+    json_file = tmp_path / "proj.json"
+    save_project_json(sample, json_file)
+    loaded = load_project_json(json_file)
+    assert loaded.name == sample.name
+
+    # Nhánh dữ liệu cũ dùng preds thay vì edges
+    legacy = dict_to_project({
+        "name": "Legacy",
+        "tasks": [
+            {"id": 1, "name": "A", "duration": 2},
+            {"id": 2, "name": "B", "duration": 3, "preds": [1]},
+        ],
+    })
+    assert len(legacy.edges) == 1 and legacy.edges[0].u == 1 and legacy.edges[0].v == 2
+
+    # Generator DAG thường & generator cho đồ thị lớn (max_indegree_sample)
+    dag_small = generate_random_dag_project(8, seed=42)
+    assert len(dag_small.tasks) == 10
+    assert solve_cpm(dag_small).project_duration > 0
+
+    dag_sampled = generate_random_dag_project(10, seed=42, max_indegree_sample=3)
+    assert len(dag_sampled.tasks) == 12
+    assert solve_cpm(dag_sampled).project_duration > 0
+
+
+@pytest.mark.parametrize("dist", ["triangular", "lognormal"])
+def test_srcpsp_and_feasibility_violations(dist: str) -> None:
+    inst = generate_synthetic_rcpsp(n_real_jobs=10, seed=42)
+    src = solve_stochastic_rcpsp(inst, n_scenarios=15, cv=0.25, distribution=dist, seed=42)
+    assert src.best_policy in src.policies
+    assert set(src.policies.keys()) == {"RB_det_FBI", "List_LFT", "List_FBI"}
+    assert len(src.sample_makespans[src.best_policy]) == 15
+    assert src.policies[src.best_policy]["mean"] > 0
+
+    # Ca vi phạm ràng buộc thứ tự & vượt sức chứa tài nguyên (mọi việc bắt đầu tại t=0)
+    ok, viols = verify_rcpsp_feasibility(inst, [0] * inst.num_jobs)
+    assert not ok and len(viols) >= 1
