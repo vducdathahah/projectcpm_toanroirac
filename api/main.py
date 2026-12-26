@@ -201,7 +201,10 @@ def api_rcpsp_psplib(req: PSPLIBRequest) -> dict[str, Any]:
 from fastapi import HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-
+from pathlib import Path
+from fastapi import HTTPException
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 _FRONTEND_DIST = (Path(__file__).resolve().parent.parent / "frontend" / "dist").resolve()
 
 if _FRONTEND_DIST.is_dir():
