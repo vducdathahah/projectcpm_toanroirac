@@ -1,6 +1,6 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useRef, useState } from "react";
 import { ConflictError, Dependency, ScheduledTask } from "../types/project";
-import { computeLayeredPositions } from "../api/adapters";
+import { INITIAL_NODE_POSITIONS } from "../data/mockFixtures";
 import { AlertTriangle, GitFork, RotateCcw, ZoomIn, ZoomOut } from "lucide-react";
 
 interface NetworkDiagramProps {
@@ -21,13 +21,9 @@ export const NetworkDiagram: React.FC<NetworkDiagramProps> = ({
   selectedTaskId,
   onSelectTask,
 }) => {
-  const [positions, setPositions] = useState<Record<string, { x: number; y: number }>>(() =>
-  computeLayeredPositions(tasks, dependencies)
-);
-const taskLayoutKey = tasks.map((t) => t.id).join("|");
-useEffect(() => {
-  setPositions(computeLayeredPositions(tasks, dependencies));
-}, [taskLayoutKey]);
+  const [positions, setPositions] = useState<Record<string, { x: number; y: number }>>(
+    INITIAL_NODE_POSITIONS
+  );
   const [zoom, setZoom] = useState(0.88);
   const [pan, setPan] = useState({ x: 20, y: 20 });
   const [draggingNode, setDraggingNode] = useState<string | null>(null);
@@ -128,7 +124,7 @@ useEffect(() => {
   };
 
   const resetView = () => {
-    setPositions(computeLayeredPositions(tasks, dependencies));
+    setPositions(INITIAL_NODE_POSITIONS);
     setZoom(0.88);
     setPan({ x: 20, y: 20 });
   };
@@ -336,7 +332,7 @@ useEffect(() => {
                       {t.name.length > 21 ? `${t.name.slice(0, 20)}…` : t.name}
                     </text>
 
-                    {/* ES / EF / LS / LF mini matrix */}
+                    {/* ES / EF và Total Float / Free Float */}
                     <line x1={0} y1={48} x2={NODE_W} y2={48} stroke="#e2e8f0" strokeWidth={0.8} />
                     <text x={8} y={63} fontSize={9.5} fontFamily="monospace" fill="#475569">
                       ES:{t.es} EF:{t.ef}
@@ -350,7 +346,7 @@ useEffect(() => {
                       fontWeight={600}
                       fill={t.slack === 0 ? "#e11d48" : "#d97706"}
                     >
-                      S:{t.slack}
+                      {t.slack}/{t.freeFloat}
                     </text>
                   </g>
                 );
@@ -362,6 +358,7 @@ useEffect(() => {
             <span className="inline-flex items-center gap-1">
               <span className="w-3 h-0.5 bg-rose-600 inline-block" /> Đường găng
             </span>
+            <span className="font-mono">x/y = TF/FF</span>
             <span className="inline-flex items-center gap-1">
               <span className="w-3 h-0.5 border-t-2 border-dashed border-violet-600 inline-block" /> Max-lag (F7)
             </span>
@@ -407,7 +404,7 @@ useEffect(() => {
                   <div className="font-semibold text-slate-800">{selectedTask.duration} ngày</div>
                 </div>
                 <div className="p-2 rounded-lg bg-slate-50 border border-slate-100">
-                  <div className="text-slate-400">Dự trữ (Slack)</div>
+                  <div className="text-slate-400">Dự trữ toàn phần (TF)</div>
                   <div
                     className={`font-semibold ${
                       selectedTask.slack === 0 ? "text-rose-600" : "text-amber-600"
@@ -415,6 +412,10 @@ useEffect(() => {
                   >
                     {selectedTask.slack} ngày
                   </div>
+                </div>
+                <div className="p-2 rounded-lg bg-slate-50 border border-slate-100 col-span-2">
+                  <div className="text-slate-400">Dự trữ tự do (FF)</div>
+                  <div className="font-semibold text-slate-800">{selectedTask.freeFloat} ngày</div>
                 </div>
               </div>
 

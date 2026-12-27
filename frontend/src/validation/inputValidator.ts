@@ -197,7 +197,7 @@ export interface SafeImportResult {
 /**
  * Bộ đọc JSON an toàn (R6): không bao giờ ném ngoại lệ làm sập giao diện.
  */
-export function safeParseProjectJson(rawText: string): SafeImportResult {
+export function safeParseProjectJson(rawText: string, resourceNames: string[]): SafeImportResult {
   const issues: ValidationIssue[] = [];
 
   if (!rawText.trim()) {
@@ -280,6 +280,15 @@ export function safeParseProjectJson(rawText: string): SafeImportResult {
     issues.push(...taskIssues.map((it) => ({ ...it, field: `tasks[${i}].${it.field}` })));
     if (candidate.id.trim() && !seenIds.includes(candidate.id.trim())) {
       seenIds.push(candidate.id.trim());
+    }
+    const unknown = Object.keys(candidate.resources).filter((k) => !resourceNames.includes(k));
+    if (unknown.length > 0) {
+      issues.push({
+        field: `tasks[${i}].resources`,
+        taskId: candidate.id,
+        message: `Tài nguyên ${unknown.map((k) => `"${k}"`).join(", ")} không có trong dự án (${resourceNames.join(", ")}) nên sẽ bị bỏ qua.`,
+        severity: "warning",
+      });
     }
     tasks.push(candidate);
   }

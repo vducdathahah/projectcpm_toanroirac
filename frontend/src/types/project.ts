@@ -23,6 +23,9 @@ export interface TaskInput {
   dMax: number; // F4: normal max duration
   crashCost: number; // F4: cost per unit time reduced (triệu VNĐ/ngày)
   progress: number; // F5: 0..100%
+  actualStart?: number; // F5: ngày bắt đầu thực tế (mặc định = ES kế hoạch)
+  actualDuration?: number; // F5: thời lượng thực tế khi đã xong 100%
+  remaining?: number; // F5: thời gian còn lại khi đang làm dở
   resources: ResourceDemand;
 }
 
@@ -31,9 +34,10 @@ export interface ScheduledTask extends TaskInput {
   ef: number;
   ls: number;
   lf: number;
-  slack: number;
+  slack: number; // Total Float
+  freeFloat: number;
   isCritical: boolean;
-  // Static mock feasible RCPSP heuristic schedule (F6)
+  // Lịch khả thi tài nguyên từ RCPSP (F6)
   feasStart: number;
   feasEnd: number;
 }
@@ -87,4 +91,4 @@ export interface ValidationIssue {
 
 export type ScenarioKey = "normal" | "cycle_error" | "maxlag_error";
 
-export type ScheduleMode = "early" | "feasible";
+export type ScheduleMode = "early" | "feasible" | "actual";

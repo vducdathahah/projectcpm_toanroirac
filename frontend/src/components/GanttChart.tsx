@@ -1,11 +1,14 @@
 import React, { useState } from "react";
 import { ScheduledTask, ScheduleMode } from "../types/project";
+import { fmtNum, taskWindow } from "../utils/schedule";
 import { Calendar, Eye, EyeOff, Info, ZoomIn, ZoomOut } from "lucide-react";
 
 interface GanttChartProps {
   tasks: ScheduledTask[];
   mode: ScheduleMode;
   onModeChange: (mode: ScheduleMode) => void;
+  hasActual: boolean;
+  hasFeasible: boolean;
   onSelectTask?: (taskId: string) => void;
   selectedTaskId?: string | null;
 }
@@ -14,6 +17,8 @@ export const GanttChart: React.FC<GanttChartProps> = ({
   tasks,
   mode,
   onModeChange,
+  hasActual,
+  hasFeasible,
   onSelectTask,
   selectedTaskId,
 }) => {
@@ -23,13 +28,14 @@ export const GanttChart: React.FC<GanttChartProps> = ({
   const [onlyCritical, setOnlyCritical] = useState(false);
   const [hoveredTask, setHoveredTask] = useState<ScheduledTask | null>(null);
 
+  // Chỉ lịch thực tế mới đánh dấu "đã xong"; hai lịch kế hoạch giữ nguyên TF/FF
+  const isDone = (t: ScheduledTask) => mode === "actual" && t.progress >= 100;
+
   const visibleTasks = onlyCritical ? tasks.filter((t) => t.isCritical) : tasks;
-  const totalDays = Math.max(
-    mode === "early"
-      ? Math.max(...tasks.map((t) => Math.max(t.ef, t.lf)))
-      : Math.max(...tasks.map((t) => t.feasEnd)),
-    1
-  );
+  const finish = Math.max(0, ...tasks.map((t) => taskWindow(t, mode)[1]));
+  const totalDays = Math.max(1, Math.ceil(finish - 1e-9)); // trục ngày luôn là số nguyên
+  const modeTitle =
+    mode === "early" ? "Sớm nhất" : mode === "feasible" ? "Khả thi RCPSP" : "Theo tiến độ thực tế";
   const days = Array.from({ length: totalDays + 1 }, (_, i) => i);
 
   return (
@@ -39,7 +45,7 @@ export const GanttChart: React.FC<GanttChartProps> = ({
         <div className="flex items-center gap-2">
           <Calendar className="w-4 h-4 text-indigo-600" />
           <h2 className="font-semibold text-slate-800 text-sm">
-            Sơ đồ Gantt tiến độ ({mode === "early" ? `Sớm nhất: T = ${totalDays} ngày` : `Khả thi mẫu RCPSP: T = ${totalDays} ngày`})
+            Sơ đồ Gantt tiến độ ({modeTitle}: T = {fmtNum(finish)} ngày)
           </h2>
         </div>
 
@@ -56,6 +62,7 @@ export const GanttChart: React.FC<GanttChartProps> = ({
               Lịch sớm nhất (CPM)
             </button>
             <button
+              disabled={!hasFeasible}
               onClick={() => onModeChange("feasible")}
               className={`px-2.5 py-1 rounded-md font-medium transition ${
                 mode === "feasible"
@@ -63,8 +70,18 @@ export const GanttChart: React.FC<GanttChartProps> = ({
                   : "text-slate-600 hover:bg-slate-100"
               }`}
             >
-              Lịch khả thi mẫu (RCPSP)
+              Lịch khả thi (RCPSP)
             </button>
+            {hasActual && (
+              <button
+                onClick={() => onModeChange("actual")}
+                className={`px-2.5 py-1 rounded-md font-medium transition ${
+                  mode === "actual" ? "bg-sky-600 text-white" : "text-slate-600 hover:bg-slate-100"
+                }`}
+              >
+                Theo thực tế (F5)
+              </button>
+            )}
           </div>
 
           <button
@@ -78,7 +95,7 @@ export const GanttChart: React.FC<GanttChartProps> = ({
             Chỉ đường găng
           </button>
 
-          {mode === "early" && (
+          {mode !== "feasible" && (
             <button
               onClick={() => setShowSlack((v) => !v)}
               className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 inline-flex items-center gap-1"
@@ -138,12 +155,12 @@ export const GanttChart: React.FC<GanttChartProps> = ({
       <div className="overflow-x-auto relative">
         <div className="flex min-w-max">
           {/* Left fixed task table */}
-          <div className="w-[310px] shrink-0 border-r border-slate-200 bg-white sticky left-0 z-10">
+          <div className="w-[330px] shrink-0 border-r border-slate-200 bg-white sticky left-0 z-10">
             <div className="h-9 px-3 border-b border-slate-200 bg-slate-50 flex items-center text-[11px] font-semibold text-slate-600 uppercase tracking-wide">
               <span className="w-12">Mã</span>
               <span className="flex-1">Công việc</span>
               <span className="w-10 text-right">d</span>
-              <span className="w-14 text-right">Slack</span>
+              <span className="w-[72px] text-right" title="Total Float / Free Float">TF / FF</span>
             </div>
             {visibleTasks.map((t) => {
               const selected = selectedTaskId === t.id;
@@ -167,11 +184,11 @@ export const GanttChart: React.FC<GanttChartProps> = ({
                   <span className="flex-1 truncate pr-2 text-slate-800">{t.name}</span>
                   <span className="w-10 text-right tabular-nums text-slate-600">{t.duration}</span>
                   <span
-                    className={`w-14 text-right tabular-nums font-medium ${
-                      t.slack === 0 ? "text-rose-600" : "text-amber-600"
+                    className={`w-[72px] text-right tabular-nums font-medium ${
+                      isDone(t) ? "text-slate-400" : t.isCritical ? "text-rose-600" : "text-amber-600"
                     }`}
                   >
-                    {t.slack === 0 ? "0 ★" : `${t.slack}d`}
+                    {isDone(t) ? "đã xong" : `${fmtNum(t.slack)} / ${fmtNum(t.freeFloat)}${t.isCritical ? " ★" : ""}`}
                   </span>
                 </button>
               );
@@ -196,8 +213,7 @@ export const GanttChart: React.FC<GanttChartProps> = ({
             {/* Rows */}
             <div className="relative">
               {visibleTasks.map((t) => {
-                const start = mode === "early" ? t.es : t.feasStart;
-                const end = mode === "early" ? t.ef : t.feasEnd;
+                const [start, end] = taskWindow(t, mode);
                 const shifted = mode === "feasible" && start !== t.es;
                 const barLeft = start * dayWidth;
                 const barWidth = (end - start) * dayWidth;
@@ -225,12 +241,12 @@ export const GanttChart: React.FC<GanttChartProps> = ({
                     </div>
 
                     {/* Slack ghost bar */}
-                    {mode === "early" && showSlack && t.slack > 0 && (
+                    {mode !== "feasible" && showSlack && t.slack > 0 && (
                       <div
                         style={{ left: `${slackLeft}px`, width: `${slackWidth}px` }}
                         className="absolute h-6 bg-amber-100/80 border border-dashed border-amber-500 rounded-r-md pointer-events-none flex items-center justify-center text-[10px] font-mono text-amber-700"
                       >
-                        {slackWidth >= 34 ? `+${t.slack}` : ""}
+                        {slackWidth >= 34 ? `+${fmtNum(t.slack)}` : ""}
                       </div>
                     )}
 
@@ -248,7 +264,9 @@ export const GanttChart: React.FC<GanttChartProps> = ({
                       onClick={() => onSelectTask?.(t.id)}
                       style={{ left: `${barLeft}px`, width: `${Math.max(barWidth, 16)}px` }}
                       className={`absolute h-7 rounded-md shadow-sm transition-transform hover:scale-[1.02] overflow-hidden flex items-center px-2 text-[11px] font-medium text-white ${
-                        mode === "early"
+                        isDone(t)
+                          ? "bg-slate-500 hover:bg-slate-600"
+                          : mode !== "feasible"
                           ? t.isCritical
                             ? "bg-rose-600 hover:bg-rose-700"
                             : "bg-indigo-500 hover:bg-indigo-600"
@@ -266,7 +284,7 @@ export const GanttChart: React.FC<GanttChartProps> = ({
                         />
                       )}
                       <span className="relative z-10 truncate tabular-nums">
-                        {t.id} [{start}–{end}]
+                        {t.id} [{fmtNum(start)}–{fmtNum(end)}]
                       </span>
                     </button>
                   </div>
@@ -275,7 +293,7 @@ export const GanttChart: React.FC<GanttChartProps> = ({
 
               {/* Finish milestone marker */}
               <div
-                style={{ left: `${totalDays * dayWidth}px` }}
+                style={{ left: `${finish * dayWidth}px` }}
                 className="absolute inset-y-0 w-0.5 bg-rose-500/70 pointer-events-none"
               />
             </div>
@@ -290,12 +308,12 @@ export const GanttChart: React.FC<GanttChartProps> = ({
             <span className="font-sans font-semibold text-slate-800">
               {hoveredTask.id}: {hoveredTask.name}
             </span>
-            <span>ES={hoveredTask.es}</span>
-            <span>EF={hoveredTask.ef}</span>
-            <span>LS={hoveredTask.ls}</span>
-            <span>LF={hoveredTask.lf}</span>
-            <span className={hoveredTask.slack === 0 ? "text-rose-600 font-semibold" : "text-amber-700"}>
-              slack={hoveredTask.slack}
+            <span>ES={fmtNum(hoveredTask.es)}</span>
+            <span>EF={fmtNum(hoveredTask.ef)}</span>
+            <span>LS={fmtNum(hoveredTask.ls)}</span>
+            <span>LF={fmtNum(hoveredTask.lf)}</span>
+            <span className={hoveredTask.isCritical ? "text-rose-600 font-semibold" : "text-amber-700"}>
+              TF={fmtNum(hoveredTask.slack)} FF={fmtNum(hoveredTask.freeFloat)}
             </span>
             <span>Tiến độ={hoveredTask.progress}%</span>
           </div>
@@ -306,7 +324,7 @@ export const GanttChart: React.FC<GanttChartProps> = ({
           </div>
         )}
         <span className="text-[11px] text-slate-500">
-          Nguồn: Dữ liệu mẫu tĩnh (mock fixture)
+          Nguồn: FastAPI
         </span>
       </div>
     </div>
