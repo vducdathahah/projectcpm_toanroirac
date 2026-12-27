@@ -250,7 +250,11 @@ def solve_generalized_constraints(
         if abs(tf) < EPS:
             tf = 0.0
         if out_edges[u]:
-            ff = min(es[e.v] - es_u - e.weight for e in out_edges[u])
+            # Chặn bởi cả T - ef_u để đảm bảo 0 <= FF <= TF ngay cả khi có SS/FF/SF/max-lag
+            ff = min(
+                T - ef_u,
+                min(es[e.v] - es_u - e.weight for e in out_edges[u]),
+            )
             ff = max(0.0, ff)
         else:
             ff = max(0.0, T - ef_u)

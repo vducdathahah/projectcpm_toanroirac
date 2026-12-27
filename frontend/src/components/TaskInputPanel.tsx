@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Dependency, DependencyType, ResourceCapacity, TaskInput, ValidationIssue } from "../types/project";
 import {
   safeParseProjectJson,
@@ -56,6 +56,29 @@ export const TaskInputPanel: React.FC<TaskInputPanelProps> = ({
     lag: 0,
     maxLag: undefined,
   });
+
+  // Đồng bộ danh sách tài nguyên mặc định và lựa chọn cạnh khi dữ liệu từ API tải xong
+  useEffect(() => {
+    if (capacities.length > 0) {
+      setNewTask((prev) => {
+        const nextRes: Record<string, number> = {};
+        for (const c of capacities) {
+          nextRes[c.name] = prev.resources[c.name] ?? Math.min(1, c.capacity);
+        }
+        return { ...prev, resources: nextRes };
+      });
+    }
+  }, [capacities]);
+
+  useEffect(() => {
+    if (tasks.length >= 2) {
+      setNewDep((prev) => ({
+        ...prev,
+        from: tasks.some((t) => t.id === prev.from) ? prev.from : tasks[0].id,
+        to: tasks.some((t) => t.id === prev.to) ? prev.to : tasks[1].id,
+      }));
+    }
+  }, [tasks]);
 
   const [jsonText, setJsonText] = useState("");
   const [taskIssues, setTaskIssues] = useState<ValidationIssue[]>([]);
@@ -154,7 +177,10 @@ export const TaskInputPanel: React.FC<TaskInputPanelProps> = ({
                 step="any"
                 className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5"
                 value={newTask.duration}
-                onChange={(e) => setNewTask({ ...newTask, duration: Number(e.target.value) })}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  setNewTask({ ...newTask, duration: val, dMax: val, m: val });
+                }}
               />
             </label>
             <label className="space-y-1 col-span-2">

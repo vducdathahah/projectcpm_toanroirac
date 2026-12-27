@@ -1,11 +1,13 @@
 import React, { useRef, useState } from "react";
-import { FileUp, Loader2, Settings2 } from "lucide-react";
+import { FileUp, Loader2, Settings2, Shuffle } from "lucide-react";
 import {
   ApiPsplibResponse,
   ApiRcpspResponse,
+  ApiSrcpspResponse,
   PriorityRule,
   RcpspMethod,
   RcpspOptions,
+  SrcpspOptions,
   postPsplib,
 } from "../api/client";
 import { SAMPLE_SM } from "../data/samplePsplib";
@@ -256,6 +258,142 @@ export const PsplibPanel: React.FC = () => {
             </table>
           </div>
         </>
+      )}
+    </div>
+  );
+};
+
+const POLICY_LABELS: Record<string, string> = {
+  RB_det_FBI: "RB-Policy (giữ mốc bắt đầu nền SGS+FBI)",
+  List_LFT: "List Policy (ưu tiên phản ứng theo LFT)",
+  List_FBI: "List Policy (ưu tiên phản ứng theo thứ tự FBI)",
+};
+
+/** Hướng mở rộng 1: Đánh giá chính sách RCPSP ngẫu nhiên (SRCPSP) bằng mô phỏng Monte Carlo. */
+export const SrcpspPanel: React.FC<{
+  onRun: (options: SrcpspOptions) => Promise<ApiSrcpspResponse>;
+}> = ({ onRun }) => {
+  const [options, setOptions] = useState<SrcpspOptions>({
+    nScenarios: 300,
+    cv: 0.25,
+    distribution: "triangular",
+    seed: 42,
+  });
+  const [result, setResult] = useState<ApiSrcpspResponse | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const run = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      setResult(await onRun(options));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Không chạy được mô phỏng SRCPSP.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="bg-white border border-slate-200 rounded-xl shadow-sm p-4 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="font-semibold text-sm text-slate-800 flex items-center gap-2">
+          <Shuffle className="w-4 h-4 text-violet-600" />
+          Hướng mở rộng: RCPSP ngẫu nhiên (SRCPSP — so sánh chính sách phản ứng)
+        </h3>
+        <button
+          onClick={run}
+          disabled={loading}
+          className="px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-700 disabled:bg-slate-300 text-white text-xs font-medium inline-flex items-center gap-1.5"
+        >
+          {loading && <Loader2 className="w-3.5 h-3.5 animate-spin" />} Chạy mô phỏng
+        </button>
+      </div>
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs text-slate-600">
+        <label className="space-y-1">
+          <span>Số kịch bản</span>
+          <input
+            type="number"
+            min={20}
+            max={5000}
+            step={20}
+            className="w-full border border-slate-300 rounded-lg px-2 py-1.5"
+            value={options.nScenarios}
+            onChange={(e) => setOptions({ ...options, nScenarios: Math.max(20, Math.trunc(Number(e.target.value))) })}
+          />
+        </label>
+        <label className="space-y-1">
+          <span>Hệ số biến thiên (CV)</span>
+          <input
+            type="number"
+            min={0.05}
+            max={1}
+            step={0.05}
+            className="w-full border border-slate-300 rounded-lg px-2 py-1.5"
+            value={options.cv}
+            onChange={(e) => setOptions({ ...options, cv: Math.max(0.05, Math.min(1, Number(e.target.value))) })}
+          />
+        </label>
+        <label className="space-y-1">
+          <span>Phân phối</span>
+          <select
+            className="w-full border border-slate-300 rounded-lg px-2 py-1.5 bg-white"
+            value={options.distribution}
+            onChange={(e) => setOptions({ ...options, distribution: e.target.value as SrcpspOptions["distribution"] })}
+          >
+            <option value="triangular">Tam giác</option>
+            <option value="lognormal">Log-normal</option>
+          </select>
+        </label>
+        <label className="space-y-1">
+          <span>Seed</span>
+          <input
+            type="number"
+            step={1}
+            className="w-full border border-slate-300 rounded-lg px-2 py-1.5"
+            value={options.seed}
+            onChange={(e) => setOptions({ ...options, seed: Math.trunc(Number(e.target.value)) })}
+          />
+        </label>
+      </div>
+      {error && <p className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg p-2.5">{error}</p>}
+      {result && (
+        <div className="space-y-2 text-xs">
+          <p className="text-slate-600">
+            Chính sách tốt nhất ({result.n_scenarios} kịch bản, CV={result.cv}, seed={result.seed}):{" "}
+            <strong className="text-violet-700 font-mono">{result.best_policy}</strong>
+          </p>
+          <div className="overflow-x-auto border border-slate-200 rounded-lg">
+            <table className="w-full text-left">
+              <thead className="bg-slate-50 text-slate-500 border-b border-slate-200">
+                <tr>
+                  <th className="px-3 py-2">Chính sách</th>
+                  <th className="px-3 py-2 text-right">TB</th>
+                  <th className="px-3 py-2 text-right">ĐLC</th>
+                  <th className="px-3 py-2 text-right">P50</th>
+                  <th className="px-3 py-2 text-right">P90</th>
+                  <th className="px-3 py-2 text-right">Min–Max</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 font-mono">
+                {Object.entries(result.policies).map(([key, st]) => (
+                  <tr key={key} className={key === result.best_policy ? "bg-violet-50/60" : ""}>
+                    <td className="px-3 py-1.5 font-sans">
+                      <span className="font-mono font-semibold text-slate-800">{key}</span>
+                      <span className="block text-[11px] text-slate-500">{POLICY_LABELS[key] ?? ""}</span>
+                    </td>
+                    <td className="px-3 py-1.5 text-right">{st.mean.toFixed(2)}</td>
+                    <td className="px-3 py-1.5 text-right">{st.std.toFixed(2)}</td>
+                    <td className="px-3 py-1.5 text-right">{st.p50.toFixed(2)}</td>
+                    <td className="px-3 py-1.5 text-right">{st.p90.toFixed(2)}</td>
+                    <td className="px-3 py-1.5 text-right">{st.min.toFixed(0)}–{st.max.toFixed(0)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
       )}
     </div>
   );

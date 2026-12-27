@@ -18,7 +18,7 @@ from .cpm import topological_sort, find_cycle, solve_cpm, update_progress
 from .constraints import solve_generalized_constraints
 from .pert import pert_analytical, pert_monte_carlo
 from .crashing import solve_crashing_fulkerson
-from .rcpsp import solve_rcpsp, solve_stochastic_rcpsp, verify_rcpsp_feasibility
+from .rcpsp import solve_rcpsp, solve_rcpsp_multipass, solve_stochastic_rcpsp, verify_rcpsp_feasibility
 from .validators import validate_project, ValidationError
 from .io_psplib import parse_psplib_sm, load_project_json, save_project_json
 
@@ -44,6 +44,7 @@ __all__ = [
     "pert_monte_carlo",
     "solve_crashing_fulkerson",
     "solve_rcpsp",
+    "solve_rcpsp_multipass",
     "solve_stochastic_rcpsp",
     "verify_rcpsp_feasibility",
     "validate_project",

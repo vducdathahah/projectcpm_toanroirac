@@ -56,6 +56,10 @@ def parse_psplib_text(text: str, name: str = "inline_psplib") -> RCPSPInstance:
             if m:
                 num_res = int(m.group(1))
 
+    # Kiểm tra header trước khi cấp phát mảng tránh IndexError
+    if num_jobs < 1:
+        raise ValueError("không đọc được số công việc (jobs)")
+
     # Parse PRECEDENCE RELATIONS
     succ_idx = _section_index(lines, "PRECEDENCE RELATIONS")
     req_idx = _section_index(lines, "REQUESTS/DURATIONS")
@@ -66,6 +70,8 @@ def parse_psplib_text(text: str, name: str = "inline_psplib") -> RCPSPInstance:
         if ln.startswith("*"):
             break
         parts = [int(x) for x in ln.split()]
+        if len(parts) < 3:
+            continue
         job = parts[0] - 1  # convert 1-based PSPLIB IDs to 0-based
         n_succ = parts[2]
         successors[job] = [s - 1 for s in parts[3 : 3 + n_succ]]
@@ -84,10 +90,10 @@ def parse_psplib_text(text: str, name: str = "inline_psplib") -> RCPSPInstance:
         demands[job] = parts[3 : 3 + num_res]
 
     # Parse RESOURCEAVAILABILITIES
+    if cap_idx + 2 >= len(lines):
+        raise ValueError("thiếu dòng giá trị sức chứa tài nguyên")
     capacities = [int(x) for x in lines[cap_idx + 2].split()[:num_res]]
 
-    if num_jobs < 1:
-        raise ValueError("không đọc được số công việc (jobs)")
     if len(capacities) != num_res:
         raise ValueError(f"cần {num_res} sức chứa tài nguyên, đọc được {len(capacities)}")
     for j, req in enumerate(demands):
@@ -214,12 +220,13 @@ def project_to_rcpsp(project: Project) -> RCPSPInstance:
     K = len(project.resource_capacities)
     durations = [int(round(tmap[tid].duration)) for tid in id_list]
     demands = [
-        list(tmap[tid].resources) if tmap[tid].resources else [0] * K
+        (list(tmap[tid].resources) + [0] * K)[:K] if tmap[tid].resources else [0] * K
         for tid in id_list
     ]
-    succs: list[list[int]] = [[] for _ in range(n)]
+    succ_sets: list[set[int]] = [set() for _ in range(n)]
     for e in project.edges:
-        succs[idx_of[e.u]].append(idx_of[e.v])
+        succ_sets[idx_of[e.u]].add(idx_of[e.v])
+    succs = [sorted(s) for s in succ_sets]
     return RCPSPInstance(
         name=project.name,
         num_jobs=n,

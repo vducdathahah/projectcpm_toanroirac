@@ -14,6 +14,7 @@ Self-implemented:
 
 from __future__ import annotations
 
+import heapq
 import math
 import random
 import time
@@ -128,10 +129,11 @@ def serial_sgs(
 ) -> list[int]:
     """Serial Schedule Generation Scheme (SSGS).
 
-    Processes activities strictly in `activity_list` order (assumed precedence-
-    feasible; repairs if necessary by choosing first eligible). Places each
-    activity at the earliest feasible time t respecting precedence and resource
-    capacities. Produces an active schedule.
+    Duyệt công việc theo thứ tự ưu tiên `activity_list` bằng min-heap dựa trên
+    vị trí ưu tiên (`pos[j]`) và bộ đếm tiền nhiệm chưa lập lịch (O((n+m) log n)
+    cho bước chọn đỉnh thay vì quét tuyến tính O(n^2)). Mỗi công việc được đặt
+    tại thời điểm sớm nhất khả thi thỏa thứ tự và sức chứa tài nguyên, tạo ra
+    một lịch tích cực (active schedule).
     """
     n = inst.num_jobs
     K = len(inst.capacities)
@@ -140,54 +142,82 @@ def serial_sgs(
         preds = _build_predecessors(inst)
     horizon = max(sum(d) + 1, inst.horizon + 1)
 
+    for j in range(n):
+        req = inst.demands[j]
+        for k in range(K):
+            if req[k] > inst.capacities[k]:
+                raise ValueError(
+                    f"Job {j} demand R{k+1}={req[k]} exceeds capacity {inst.capacities[k]}."
+                )
+
+    pos = [n] * n
+    for idx, j in enumerate(activity_list):
+        pos[j] = idx
+
+    unsched_preds = [len(preds[j]) for j in range(n)]
+    elig_heap: list[tuple[int, int]] = [
+        (pos[j], j) for j in range(n) if unsched_preds[j] == 0
+    ]
+    heapq.heapify(elig_heap)
+
     usage = [[0] * horizon for _ in range(K)]
+    caps = inst.capacities
+    demands = inst.demands
+    succs = inst.successors
     starts = [-1] * n
     finishes = [-1] * n
-    scheduled = [False] * n
-    remaining = list(activity_list)
+    scheduled_count = 0
 
-    while remaining:
-        # Pick first eligible job in activity_list order
-        chosen_idx = 0
-        for idx, j in enumerate(remaining):
-            if all(scheduled[p] for p in preds[j]):
-                chosen_idx = idx
-                break
-        j = remaining.pop(chosen_idx)
-        earliest = max((finishes[p] for p in preds[j]), default=0)
+    while elig_heap:
+        _, j = heapq.heappop(elig_heap)
+        earliest = 0
+        for p in preds[j]:
+            fp = finishes[p]
+            if fp > earliest:
+                earliest = fp
         dj = d[j]
         if dj == 0:
             t = earliest
         else:
-            req = inst.demands[j]
+            req = demands[j]
+            active_k = [k for k in range(K) if req[k] > 0]
             t = earliest
+            placed = False
             while t + dj <= horizon:
-                ok = True
-                for k in range(K):
+                jump_to = -1
+                for k in active_k:
                     rk = req[k]
-                    if rk == 0:
-                        continue
-                    cap_k = inst.capacities[k]
+                    cap_k = caps[k]
                     uk = usage[k]
-                    for tau in range(t, t + dj):
+                    # Quét ngược để nhảy xa hơn khi gặp điểm quá tải
+                    for tau in range(t + dj - 1, t - 1, -1):
                         if uk[tau] + rk > cap_k:
-                            ok = False
-                            t = tau + 1
+                            cand = tau + 1
+                            if cand > jump_to:
+                                jump_to = cand
                             break
-                    if not ok:
-                        break
-                if ok:
+                if jump_to == -1:
+                    placed = True
                     break
-            for k in range(K):
+                t = jump_to
+            if not placed:
+                raise ValueError(f"Cannot schedule job {j} within horizon {horizon}.")
+            for k in active_k:
                 rk = req[k]
-                if rk == 0:
-                    continue
                 uk = usage[k]
                 for tau in range(t, t + dj):
                     uk[tau] += rk
         starts[j] = t
         finishes[j] = t + dj
-        scheduled[j] = True
+        scheduled_count += 1
+        for nxt in succs[j]:
+            rem_p = unsched_preds[nxt] - 1
+            unsched_preds[nxt] = rem_p
+            if rem_p == 0:
+                heapq.heappush(elig_heap, (pos[nxt], nxt))
+
+    if scheduled_count != n:
+        raise ValueError("RCPSP instance contains a precedence cycle.")
 
     return starts
 
@@ -287,7 +317,7 @@ def apply_fbi(
     preds: Optional[list[list[int]]] = None,
     max_rounds: int = 10,
 ) -> list[int]:
-    """Forward-Backward Improvement (Li & Willis, 1992).
+    """Forward-Backward Improvement (Li & Willis, 1992; Valls, Ballestín & Quintanilla, 2005).
 
     Alternates right-justifying (on reversed graph ordered by decreasing finish
     time) and left-justifying (on forward graph ordered by increasing start time)
@@ -430,6 +460,216 @@ def solve_rcpsp(
         feasible=ok,
         violations=viols,
         runtime_ms=dt_ms,
+    )
+
+
+def _sample_regret_activity_list(
+    inst: RCPSPInstance,
+    preds_count: list[int],
+    priority_vals: list[float],
+    rng: random.Random,
+    alpha: float = 2.0,
+) -> list[int]:
+    """Sinh activity list theo lấy mẫu ngẫu nhiên có trọng số regret (RBRS, Kolisch 1996).
+
+    Đã tối ưu theo profiling (R8): bỏ generator expression trong vòng lặp,
+    chuyên biệt phép bình phương khi alpha=2 và dùng swap-pop O(1) thay vì list.pop(i).
+    """
+    unsched_preds = preds_count.copy()
+    eligible = [j for j, c in enumerate(unsched_preds) if c == 0]
+    order: list[int] = []
+    append_order = order.append
+    succs = inst.successors
+    rand = rng.random
+    is_sq = alpha == 2.0
+    is_lin = alpha == 1.0
+
+    while eligible:
+        m = len(eligible)
+        if m == 1:
+            chosen = eligible.pop()
+        else:
+            max_p = priority_vals[eligible[0]]
+            for idx in range(1, m):
+                pv = priority_vals[eligible[idx]]
+                if pv > max_p:
+                    max_p = pv
+            base = max_p + 1.0
+            weights: list[float] = [0.0] * m
+            total_w = 0.0
+            if is_sq:
+                for idx in range(m):
+                    d = base - priority_vals[eligible[idx]]
+                    w = d * d
+                    weights[idx] = w
+                    total_w += w
+            elif is_lin:
+                for idx in range(m):
+                    w = base - priority_vals[eligible[idx]]
+                    weights[idx] = w
+                    total_w += w
+            else:
+                for idx in range(m):
+                    w = (base - priority_vals[eligible[idx]]) ** alpha
+                    weights[idx] = w
+                    total_w += w
+            r = rand() * total_w
+            acc = 0.0
+            pick_idx = m - 1
+            for idx in range(m):
+                acc += weights[idx]
+                if r <= acc:
+                    pick_idx = idx
+                    break
+            chosen = eligible[pick_idx]
+            last = eligible.pop()
+            if pick_idx < m - 1:
+                eligible[pick_idx] = last
+        append_order(chosen)
+        for nxt in succs[chosen]:
+            rem = unsched_preds[nxt] - 1
+            unsched_preds[nxt] = rem
+            if rem == 0:
+                eligible.append(nxt)
+    return order
+
+
+def solve_rcpsp_multipass(
+    inst: RCPSPInstance,
+    *,
+    max_schedules: int = 5000,
+    seed: int = 42,
+    use_fbi: bool = True,
+    alpha: float = 2.0,
+) -> tuple[RCPSPResult, int]:
+    """Giải RCPSP theo ngân sách đúng tối đa `max_schedules` lịch được sinh (yêu cầu N1).
+
+    Gồm:
+      - Pha 1: chạy xác định SSGS + PSGS trên 6 luật ưu tiên (LFT, LST, MTS, GRPW, EFT, EST)
+        kèm cải tiến hai chiều FBI (đếm đủ cả lịch forward & backward).
+      - Pha 2: lặp lấy mẫu ngẫu nhiên có trọng số regret (RBRS, Kolisch 1996) với LFT/LST/MTS
+        kết hợp 1 lượt FBI (tối đa 3 lịch/ứng viên: init + backward + forward) cho tới khi
+        chạm đúng giới hạn `max_schedules`.
+
+    Trả về (best_result, schedules_generated).
+    """
+    if max_schedules < 1:
+        raise ValueError("max_schedules phải >= 1.")
+
+    t0 = time.perf_counter()
+    preds = _build_predecessors(inst)
+    topo = _topo_order(inst, preds)
+    _, _, _, _, cpm_lb = _cpm_bounds(inst, preds, topo)
+    res_lb = _compute_resource_lb(inst)
+    best_lb = max(cpm_lb, res_lb)
+    rev_inst = _reverse_instance(inst)
+    rev_preds = _build_predecessors(rev_inst)
+    n = inst.num_jobs
+    durs = inst.durations
+
+    best_ms = 10**12
+    best_starts: list[int] = []
+    best_method = "serial"
+    best_rule = "LFT"
+    best_fbi = False
+    generated = 0
+
+    def _eval_with_optional_fbi(
+        st: list[int],
+        method_tag: str,
+        rule_tag: str,
+    ) -> None:
+        nonlocal best_ms, best_starts, best_method, best_rule, best_fbi, generated
+        generated += 1
+        ms = max(st[j] + durs[j] for j in range(n))
+        if ms < best_ms:
+            best_ms = ms
+            best_starts = st
+            best_method = method_tag
+            best_rule = rule_tag
+            best_fbi = False
+
+        if use_fbi and generated + 2 <= max_schedules:
+            # 1 vòng FBI = 1 lịch backward + 1 lịch forward = 2 lịch
+            fin = [st[j] + durs[j] for j in range(n)]
+            bwd_orig = sorted(range(n), key=lambda j: (-fin[j], -st[j], j))
+            bwd_rev = [n - 1 - j for j in bwd_orig]
+            rev_st = serial_sgs(rev_inst, bwd_rev, preds=rev_preds)
+            rev_ms = max(rev_st[j] + rev_inst.durations[j] for j in range(n))
+            generated += 1
+
+            bwd_st = [rev_ms - rev_st[n - 1 - j] - durs[j] for j in range(n)]
+            fwd_ord = sorted(range(n), key=lambda j: (bwd_st[j], bwd_st[j] + durs[j], j))
+            fwd_st = serial_sgs(inst, fwd_ord, preds=preds)
+            fwd_ms = max(fwd_st[j] + durs[j] for j in range(n))
+            generated += 1
+
+            if fwd_ms < best_ms:
+                best_ms = fwd_ms
+                best_starts = fwd_st
+                best_method = method_tag
+                best_rule = rule_tag
+                best_fbi = True
+
+    # Pha 1: các heuristic xác định
+    rule_names: tuple[PriorityRule, ...] = ("LFT", "LST", "MTS", "GRPW", "EFT", "EST")
+    rule_keys: dict[PriorityRule, list[tuple[float, int]]] = {
+        r: _priority_keys(inst, r, preds, topo) for r in rule_names
+    }
+    for r in rule_names:
+        if generated >= max_schedules:
+            break
+        keys = rule_keys[r]
+        act_list = sorted(range(n), key=lambda j: keys[j])
+        st_s = serial_sgs(inst, act_list, preds=preds)
+        _eval_with_optional_fbi(st_s, "serial", r)
+        if generated >= max_schedules:
+            break
+        st_p = parallel_sgs(inst, keys, preds=preds)
+        _eval_with_optional_fbi(st_p, "parallel", r)
+
+    # Pha 2: lấy mẫu ngẫu nhiên RBRS với hạt giống cố định (seed)
+    preds_count = [len(preds[j]) for j in range(n)]
+    rng = random.Random(seed)
+    sampling_rules: tuple[PriorityRule, ...] = ("LFT", "LST", "MTS", "GRPW")
+    sampling_vals: dict[PriorityRule, list[float]] = {
+        r: [rule_keys[r][j][0] for j in range(n)] for r in sampling_rules
+    }
+    step = 0
+    while generated < max_schedules:
+        r = sampling_rules[step % len(sampling_rules)]
+        cur_alpha = alpha if (step // len(sampling_rules)) % 2 == 0 else alpha * 0.5
+        act_list = _sample_regret_activity_list(
+            inst, preds_count, sampling_vals[r], rng, alpha=cur_alpha
+        )
+        st = serial_sgs(inst, act_list, preds=preds)
+        _eval_with_optional_fbi(st, "rbrs_serial", r)
+        step += 1
+
+    dt_ms = (time.perf_counter() - t0) * 1000.0
+    finishes = [best_starts[j] + durs[j] for j in range(n)]
+    profile = build_resource_profile(inst, best_starts)
+    ok, viols = verify_rcpsp_feasibility(inst, best_starts)
+    gap = 0.0 if best_lb == 0 else (best_ms - best_lb) / best_lb * 100.0
+
+    return (
+        RCPSPResult(
+            method=best_method,
+            priority_rule=best_rule,
+            fbi_applied=best_fbi,
+            makespan=best_ms,
+            cpm_lower_bound=cpm_lb,
+            resource_lower_bound=res_lb,
+            best_lower_bound=best_lb,
+            gap_to_lb_pct=gap,
+            start_times=best_starts,
+            finish_times=finishes,
+            resource_profile=profile,
+            feasible=ok,
+            violations=viols,
+            runtime_ms=dt_ms,
+        ),
+        generated,
     )
 
 

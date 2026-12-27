@@ -44,11 +44,11 @@ export function validateTaskInput(
     });
   }
 
-  if (!Number.isFinite(task.duration) || task.duration <= 0) {
+  if (!Number.isFinite(task.duration) || task.duration < 0) {
     issues.push({
       field: "duration",
       taskId: trimmedId,
-      message: "Thời lượng phải là số thực hữu hạn lớn hơn 0.",
+      message: "Thời lượng phải là số thực hữu hạn không âm (≥ 0).",
       severity: "error",
     });
   }
@@ -69,11 +69,17 @@ export function validateTaskInput(
     });
   }
 
-  if (!Number.isFinite(task.dMin) || !Number.isFinite(task.dMax) || task.dMin <= 0 || task.dMin > task.dMax) {
+  if (
+    !Number.isFinite(task.dMin) ||
+    !Number.isFinite(task.dMax) ||
+    task.dMin < 0 ||
+    task.dMin > task.dMax ||
+    (Number.isFinite(task.duration) && task.dMin > task.duration)
+  ) {
     issues.push({
       field: "crashing",
       taskId: trimmedId,
-      message: "Miền rút ngắn tiến độ không hợp lệ: cần 0 < d_min ≤ d_max.",
+      message: "Miền rút ngắn tiến độ không hợp lệ: cần 0 ≤ d_min ≤ min(duration, d_max).",
       severity: "error",
     });
   }

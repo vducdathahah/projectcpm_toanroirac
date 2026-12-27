@@ -145,6 +145,32 @@ export interface ApiPsplibResponse extends ApiRcpspResponse {
   capacities: number[];
 }
 
+export interface ApiSrcpspPolicyStats {
+  mean: number;
+  std: number;
+  p50: number;
+  p90: number;
+  min: number;
+  max: number;
+}
+
+export interface ApiSrcpspResponse {
+  n_scenarios: number;
+  seed: number;
+  distribution: string;
+  cv: number;
+  policies: Record<string, ApiSrcpspPolicyStats>;
+  sample_makespans: Record<string, number[]>;
+  best_policy: string;
+}
+
+export interface SrcpspOptions {
+  nScenarios: number;
+  cv: number;
+  distribution: "triangular" | "lognormal";
+  seed: number;
+}
+
 export type RcpspMethod = "best" | "serial" | "parallel";
 export type PriorityRule = "LFT" | "LST" | "EFT" | "EST" | "MTS" | "GRPW";
 
@@ -480,6 +506,12 @@ export function buildProgressPlan(
       warnings.push(`${labelOf(e.v)} đã bắt đầu dù việc trước nó là ${labelOf(e.u)} chưa xong.`);
     }
   }
+  for (const c of apiProject.constraints) {
+    const succStarted = String(c.v) in completed || String(c.v) in inProgress;
+    if (c.rel === "FS" && succStarted && !(String(c.u) in completed)) {
+      warnings.push(`${labelOf(c.v)} đã bắt đầu dù việc trước nó là ${labelOf(c.u)} chưa xong (ràng buộc FS mở rộng).`);
+    }
+  }
 
   const statusDate = chosenStatusDate ?? round2(earliest);
   return {
@@ -665,4 +697,16 @@ export const postPsplib = (content: string, options: RcpspOptions) =>
   requestJson<ApiPsplibResponse>("/api/rcpsp/psplib", {
     method: "POST",
     body: JSON.stringify({ content, ...rcpspBody(options) }),
+  });
+
+export const postStochasticRcpsp = (project: ApiProjectPayload, options: SrcpspOptions) =>
+  requestJson<ApiSrcpspResponse>("/api/rcpsp/stochastic", {
+    method: "POST",
+    body: JSON.stringify({
+      project,
+      n_scenarios: options.nScenarios,
+      cv: options.cv,
+      distribution: options.distribution,
+      seed: options.seed,
+    }),
   });

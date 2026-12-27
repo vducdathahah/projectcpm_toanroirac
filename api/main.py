@@ -1,13 +1,14 @@
 """FastAPI REST service exposing ProjectCPM core algorithms (F1-F7, R2, R6)."""
 
 from __future__ import annotations
-from typing import NoReturn
-
 from dataclasses import asdict
-from typing import Any
+from pathlib import Path
+from typing import Any, NoReturn
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
 from core import (
     ValidationError,
@@ -16,6 +17,7 @@ from core import (
     solve_crashing_fulkerson,
     solve_generalized_constraints,
     solve_rcpsp,
+    solve_stochastic_rcpsp,
     update_progress,
     validate_project,
 )
@@ -29,6 +31,7 @@ from .schemas import (
     ProjectIn,
     PSPLIBRequest,
     RCPSPRequest,
+    SRCPSPRequest,
     to_core_project,
 )
 
@@ -196,14 +199,31 @@ def api_rcpsp_psplib(req: PSPLIBRequest) -> dict[str, Any]:
             status_code=422,
             detail={"errors": [f"Nội dung PSPLIB (.sm) không hợp lệ: {exc}"]},
         ) from exc
-    from pathlib import Path
-from fastapi import HTTPException
-from fastapi.responses import FileResponse
-from fastapi.staticfiles import StaticFiles
-from pathlib import Path
-from fastapi import HTTPException
-from fastapi.responses import FileResponse
-from fastapi.staticfiles import StaticFiles
+
+
+@app.post("/api/rcpsp/stochastic")
+def api_rcpsp_stochastic(req: SRCPSPRequest) -> dict[str, Any]:
+    """Hướng mở rộng: RCPSP ngẫu nhiên (SRCPSP) đánh giá 3 chính sách bằng Monte Carlo."""
+    try:
+        project = to_core_project(req.project)
+        report = validate_project(project, require_resources=True, check_dag=True)
+        if not report.valid:
+            raise ValidationError(report.errors)
+        inst = project_to_rcpsp(project)
+        res = solve_stochastic_rcpsp(
+            inst,
+            n_scenarios=req.n_scenarios,
+            cv=req.cv,
+            distribution=req.distribution,
+            seed=req.seed,
+        )
+        # Không trả mảng sample quá lớn khi không cần thiết để API phản hồi gọn nhanh
+        data = asdict(res)
+        return data
+    except (ValidationError, ValueError) as exc:
+        _raise_422(exc)
+
+
 _FRONTEND_DIST = (Path(__file__).resolve().parent.parent / "frontend" / "dist").resolve()
 
 if _FRONTEND_DIST.is_dir():

@@ -60,17 +60,18 @@ def _build_aoa_network(project: Project) -> tuple[int, int, int, list[_Arc], dic
     indeg: dict[int, int] = {t.id: 0 for t in tasks}
     outdeg: dict[int, int] = {t.id: 0 for t in tasks}
 
-    # Precedence edges (deduplicate)
-    seen_edges: set[tuple[int, int]] = set()
+    # Gộp các cạnh trùng lặp (u, v) theo độ trễ lớn nhất (nhất quán với validators.py và solve_cpm)
+    max_edge_lag: dict[tuple[int, int], float] = {}
     for e in project.edges:
-        if (e.u, e.v) in seen_edges:
-            continue
-        seen_edges.add((e.u, e.v))
-        _, ub, _ = node_pair[e.u]
-        va, _, _ = node_pair[e.v]
-        arcs.append(_Arc(kind="dummy", task_id=None, u=ub, v=va, cap=INF, length=e.lag))
-        indeg[e.v] += 1
-        outdeg[e.u] += 1
+        key = (e.u, e.v)
+        if key not in max_edge_lag or e.lag > max_edge_lag[key]:
+            max_edge_lag[key] = e.lag
+    for (u_id, v_id), lag in max_edge_lag.items():
+        _, ub, _ = node_pair[u_id]
+        va, _, _ = node_pair[v_id]
+        arcs.append(_Arc(kind="dummy", task_id=None, u=ub, v=va, cap=INF, length=lag))
+        indeg[v_id] += 1
+        outdeg[u_id] += 1
 
     # Connect sources and sinks
     for t in tasks:
@@ -138,6 +139,13 @@ def _edmonds_karp_admissible(
 
     Returns (current_total_flow_out_of_s, reachable_set_S).
     """
+    # Tạo danh sách cung kề một lần để mỗi lượt BFS chạy O(|E|) thay vì O(|V|*|E|)
+    out_arcs: list[list[int]] = [[] for _ in range(num_nodes)]
+    in_arcs: list[list[int]] = [[] for _ in range(num_nodes)]
+    for idx, a in enumerate(arcs):
+        out_arcs[a.u].append(idx)
+        in_arcs[a.v].append(idx)
+
     while True:
         # Build admissible residual adjacency
         parent: list[Optional[tuple[int, int, int, float]]] = [None] * num_nodes
@@ -148,18 +156,18 @@ def _edmonds_karp_admissible(
 
         while q and not visited[super_t]:
             u = q.popleft()
-            for idx, a in enumerate(arcs):
-                # Only zero-reduced-cost arcs are admissible
-                diff = t_pot[a.v] - t_pot[a.u]
-                if abs(diff - a.length) > EPS:
-                    continue
-                if a.u == u and not visited[a.v]:
+            tu = t_pot[u]
+            for idx in out_arcs[u]:
+                a = arcs[idx]
+                if not visited[a.v] and abs((t_pot[a.v] - tu) - a.length) <= EPS:
                     rem = a.cap - a.flow
                     if rem > EPS:
                         visited[a.v] = True
                         parent[a.v] = (u, idx, 1, rem)
                         q.append(a.v)
-                elif a.v == u and not visited[a.u]:
+            for idx in in_arcs[u]:
+                a = arcs[idx]
+                if not visited[a.u] and abs((tu - t_pot[a.u]) - a.length) <= EPS:
                     if a.flow > EPS:
                         visited[a.u] = True
                         parent[a.u] = (u, idx, -1, a.flow)
