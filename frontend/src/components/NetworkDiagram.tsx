@@ -332,7 +332,7 @@ export const NetworkDiagram: React.FC<NetworkDiagramProps> = ({
                       {t.name.length > 21 ? `${t.name.slice(0, 20)}…` : t.name}
                     </text>
 
-                    {/* ES / EF / LS / LF mini matrix */}
+                    {/* ES / EF và Total Float / Free Float */}
                     <line x1={0} y1={48} x2={NODE_W} y2={48} stroke="#e2e8f0" strokeWidth={0.8} />
                     <text x={8} y={63} fontSize={9.5} fontFamily="monospace" fill="#475569">
                       ES:{t.es} EF:{t.ef}
@@ -346,7 +346,7 @@ export const NetworkDiagram: React.FC<NetworkDiagramProps> = ({
                       fontWeight={600}
                       fill={t.slack === 0 ? "#e11d48" : "#d97706"}
                     >
-                      S:{t.slack}
+                      {t.slack}/{t.freeFloat}
                     </text>
                   </g>
                 );
@@ -358,6 +358,7 @@ export const NetworkDiagram: React.FC<NetworkDiagramProps> = ({
             <span className="inline-flex items-center gap-1">
               <span className="w-3 h-0.5 bg-rose-600 inline-block" /> Đường găng
             </span>
+            <span className="font-mono">x/y = TF/FF</span>
             <span className="inline-flex items-center gap-1">
               <span className="w-3 h-0.5 border-t-2 border-dashed border-violet-600 inline-block" /> Max-lag (F7)
             </span>
@@ -403,7 +404,7 @@ export const NetworkDiagram: React.FC<NetworkDiagramProps> = ({
                   <div className="font-semibold text-slate-800">{selectedTask.duration} ngày</div>
                 </div>
                 <div className="p-2 rounded-lg bg-slate-50 border border-slate-100">
-                  <div className="text-slate-400">Dự trữ (Slack)</div>
+                  <div className="text-slate-400">Dự trữ toàn phần (TF)</div>
                   <div
                     className={`font-semibold ${
                       selectedTask.slack === 0 ? "text-rose-600" : "text-amber-600"
@@ -411,6 +412,10 @@ export const NetworkDiagram: React.FC<NetworkDiagramProps> = ({
                   >
                     {selectedTask.slack} ngày
                   </div>
+                </div>
+                <div className="p-2 rounded-lg bg-slate-50 border border-slate-100 col-span-2">
+                  <div className="text-slate-400">Dự trữ tự do (FF)</div>
+                  <div className="font-semibold text-slate-800">{selectedTask.freeFloat} ngày</div>
                 </div>
               </div>
 

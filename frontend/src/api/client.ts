@@ -140,6 +140,33 @@ export interface ApiRcpspResponse {
   runtime_ms: number;
 }
 
+export interface ApiPsplibResponse extends ApiRcpspResponse {
+  job_names: string[];
+  capacities: number[];
+}
+
+export type RcpspMethod = "best" | "serial" | "parallel";
+export type PriorityRule = "LFT" | "LST" | "EFT" | "EST" | "MTS" | "GRPW";
+
+export interface RcpspOptions {
+  method: RcpspMethod;
+  priorityRule: PriorityRule;
+  useFbi: boolean;
+}
+
+export interface PertOptions {
+  nSamples: number;
+  seed: number;
+  distribution: "beta_pert" | "triangular";
+  nBins: number;
+}
+
+export interface ProgressPayload {
+  status_date: number;
+  completed_tasks: Record<string, [number, number]>;
+  in_progress_remaining: Record<string, number>;
+}
+
 export interface PertResultView {
   distribution: string;
   nSamples: number;
@@ -152,6 +179,10 @@ export interface PertResultView {
   mcMax: number;
   percentiles: Record<string, number>;
   bins: PertBin[];
+  deadline: number | null;
+  mcProbOnTime: number | null;
+  analyticalProbOnTime: number | null;
+  criticalityIndex: Record<string, number>;
 }
 
 export class ApiHttpError extends Error {
@@ -348,6 +379,15 @@ export function mergeScheduledTasks(
   cpm: ApiCpmResponse,
   rcpsp: ApiRcpspResponse | null
 ): ScheduledTask[] {
+  // Backend sắp xếp công việc theo mã số tăng dần trước khi giải RCPSP,
+  // nên start_times[i] ứng với mã nhỏ thứ i chứ không phải vị trí trong danh sách.
+  const rcpspIndex = new Map(
+    apiProject.tasks
+      .map((t) => t.id)
+      .sort((a, b) => a - b)
+      .map((id, i) => [id, i] as const)
+  );
+
   return tasks.map((t, idx) => {
     const apiId = apiProject.tasks[idx]?.id;
     const sch = apiId !== undefined ? cpm.schedules[String(apiId)] : undefined;
@@ -359,8 +399,10 @@ export function mergeScheduledTasks(
     const slack = cleanZero(sch?.total_float ?? 0);
     const isCritical = sch?.is_critical ?? Math.abs(slack) < 1e-6;
 
-    const feasStart = rcpsp?.start_times?.[idx] ?? es;
-    const feasEnd = rcpsp?.finish_times?.[idx] ?? ef;
+    const freeFloat = cleanZero(sch?.free_float ?? 0);
+    const rIdx = apiId !== undefined ? rcpspIndex.get(apiId) ?? -1 : -1;
+    const feasStart = rcpsp?.start_times?.[rIdx] ?? es;
+    const feasEnd = rcpsp?.finish_times?.[rIdx] ?? ef;
 
     return {
       ...t,
@@ -369,9 +411,110 @@ export function mergeScheduledTasks(
       ls,
       lf,
       slack,
+      freeFloat,
       isCritical,
       feasStart,
       feasEnd,
+    };
+  });
+}
+
+const round2 = (n: number): number => Math.round(n * 100) / 100;
+
+export interface ProgressPlan {
+  statusDate: number;
+  payload: ProgressPayload;
+  /** Ngày bắt đầu thực tế của các việc đã/đang làm, theo mã hiển thị. */
+  actualStarts: Record<string, number>;
+  errors: string[];
+  warnings: string[];
+}
+
+export const remainingOf = (t: TaskInput): number =>
+  t.remaining ?? round2(t.duration * (1 - t.progress / 100));
+
+/**
+ * F5: đổi % và số liệu thực tế thành request cho POST /api/cpm/progress.
+ * Khi chưa chọn ngày cập nhật, dùng ngày sớm nhất phù hợp với tiến độ đã nhập.
+ */
+export function buildProgressPlan(
+  tasks: TaskInput[],
+  apiProject: ApiProjectPayload,
+  baseline: ApiCpmResponse,
+  chosenStatusDate: number | null
+): ProgressPlan {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const actualStarts: Record<string, number> = {};
+  const completed: Record<string, [number, number]> = {};
+  const inProgress: Record<string, number> = {};
+  let earliest = 0;
+
+  tasks.forEach((t, idx) => {
+    const apiId = String(apiProject.tasks[idx]?.id);
+    if (t.progress <= 0) return;
+    const start = t.actualStart ?? cleanZero(baseline.schedules[apiId]?.es ?? 0);
+    actualStarts[t.id] = start;
+    if (t.progress >= 100) {
+      const dur = t.actualDuration ?? t.duration;
+      completed[apiId] = [start, dur];
+      earliest = Math.max(earliest, start + dur);
+      if (chosenStatusDate !== null && start + dur > chosenStatusDate + 1e-9) {
+        errors.push(
+          `${t.id} đã xong 100% nhưng kết thúc ngày ${round2(start + dur)}, sau ngày cập nhật ${chosenStatusDate}.`
+        );
+      }
+    } else {
+      inProgress[apiId] = remainingOf(t);
+      earliest = Math.max(earliest, start + (t.duration * t.progress) / 100);
+      if (chosenStatusDate !== null && start > chosenStatusDate + 1e-9) {
+        errors.push(`${t.id} đang làm nhưng bắt đầu ngày ${start}, sau ngày cập nhật ${chosenStatusDate}.`);
+      }
+    }
+  });
+
+  const labelOf = (id: number) => tasks[apiProject.tasks.findIndex((t) => t.id === id)]?.id ?? formatTaskId(id);
+  for (const e of apiProject.edges) {
+    const succStarted = String(e.v) in completed || String(e.v) in inProgress;
+    if (succStarted && !(String(e.u) in completed)) {
+      warnings.push(`${labelOf(e.v)} đã bắt đầu dù việc trước nó là ${labelOf(e.u)} chưa xong.`);
+    }
+  }
+
+  const statusDate = chosenStatusDate ?? round2(earliest);
+  return {
+    statusDate,
+    payload: { status_date: statusDate, completed_tasks: completed, in_progress_remaining: inProgress },
+    actualStarts,
+    errors,
+    warnings,
+  };
+}
+
+/** F5: thay lịch kế hoạch bằng lịch tính lại sau khi cập nhật tiến độ. */
+export function mergeProgressTasks(
+  scheduled: ScheduledTask[],
+  tasks: TaskInput[],
+  apiProject: ApiProjectPayload,
+  plan: ProgressPlan,
+  res: ApiCpmResponse
+): ScheduledTask[] {
+  return scheduled.map((st, idx) => {
+    const sch = res.schedules[String(apiProject.tasks[idx]?.id)];
+    const progress = tasks[idx]?.progress ?? 0;
+    if (!sch) return { ...st, progress };
+    const done = progress >= 100;
+    return {
+      ...st,
+      progress,
+      es: cleanZero(plan.actualStarts[st.id] ?? sch.es),
+      ef: cleanZero(sch.ef),
+      ls: cleanZero(sch.ls),
+      lf: cleanZero(sch.lf),
+      slack: cleanZero(sch.total_float),
+      freeFloat: cleanZero(sch.free_float),
+      // Backend cố định việc đã xong nên float = 0; việc đã xong không còn là việc găng
+      isCritical: sch.is_critical && !done,
     };
   });
 }
@@ -404,6 +547,10 @@ export function toPertView(res: ApiPertResponse): PertResultView {
     mcMax: res.mc_max,
     percentiles: res.percentiles,
     bins,
+    deadline: res.deadline,
+    mcProbOnTime: res.mc_prob_on_time,
+    analyticalProbOnTime: res.analytical_prob_on_time,
+    criticalityIndex: res.criticality_index,
   };
 }
 
@@ -477,15 +624,22 @@ export const postConstraints = (project: ApiProjectPayload) =>
     body: JSON.stringify(project),
   });
 
-export const postPert = (project: ApiProjectPayload, nSamples = 5000, nBins = 12) =>
+export const postProgress = (project: ApiProjectPayload, progress: ProgressPayload) =>
+  requestJson<ApiCpmResponse>("/api/cpm/progress", {
+    method: "POST",
+    body: JSON.stringify({ project, ...progress }),
+  });
+
+export const postPert = (project: ApiProjectPayload, options: PertOptions, deadline: number | null) =>
   requestJson<ApiPertResponse>("/api/pert", {
     method: "POST",
     body: JSON.stringify({
       project,
-      n_samples: nSamples,
-      seed: 42,
-      distribution: "beta_pert",
-      n_bins: nBins,
+      n_samples: options.nSamples,
+      seed: options.seed,
+      distribution: options.distribution,
+      n_bins: options.nBins,
+      deadline,
     }),
   });
 
@@ -495,13 +649,20 @@ export const postCrashing = (project: ApiProjectPayload) =>
     body: JSON.stringify({ project }),
   });
 
-export const postRcpsp = (project: ApiProjectPayload) =>
+const rcpspBody = (options: RcpspOptions) => ({
+  method: options.method,
+  priority_rule: options.priorityRule,
+  use_fbi: options.useFbi,
+});
+
+export const postRcpsp = (project: ApiProjectPayload, options: RcpspOptions) =>
   requestJson<ApiRcpspResponse>("/api/rcpsp", {
     method: "POST",
-    body: JSON.stringify({
-      project,
-      method: "best",
-      priority_rule: "LFT",
-      use_fbi: true,
-    }),
+    body: JSON.stringify({ project, ...rcpspBody(options) }),
+  });
+
+export const postPsplib = (content: string, options: RcpspOptions) =>
+  requestJson<ApiPsplibResponse>("/api/rcpsp/psplib", {
+    method: "POST",
+    body: JSON.stringify({ content, ...rcpspBody(options) }),
   });

@@ -76,3 +76,53 @@ def test_constraints_pert_crashing_rcpsp() -> None:
 def test_psplib_invalid_returns_422() -> None:
     r = client.post("/api/rcpsp/psplib", json={"content": "hello invalid"})
     assert r.status_code == 422
+
+
+SMALL_SM = """\
+jobs (incl. supersource/sink ):  5
+horizon                       :  9
+  - renewable                 :  1   R
+PRECEDENCE RELATIONS:
+jobnr.    #modes  #successors   successors
+   1        1          3           2   3   4
+   2        1          1           5
+   3        1          1           5
+   4        1          1           5
+   5        1          0
+************************************************************************
+REQUESTS/DURATIONS:
+jobnr. mode duration  R 1
+------------------------------------------------------------------------
+  1      1     0       0
+  2      1     3       2
+  3      1     4       2
+  4      1     2       2
+  5      1     0       0
+************************************************************************
+RESOURCEAVAILABILITIES:
+  R 1
+    4
+************************************************************************
+"""
+
+
+def test_psplib_valid_content() -> None:
+    r = client.post("/api/rcpsp/psplib", json={"content": SMALL_SM})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["feasible"] is True
+    assert body["makespan"] == 5
+    assert body["capacities"] == [4]
+
+
+def test_psplib_long_content_is_not_treated_as_path() -> None:
+    # Noi dung dai hon gioi han ten file tung gay loi 500
+    long_sm = "* " + "x" * 5000 + "\n" + SMALL_SM
+    assert client.post("/api/rcpsp/psplib", json={"content": long_sm}).status_code == 200
+    r = client.post("/api/rcpsp/psplib", json={"content": "x" * 5000})
+    assert r.status_code == 422
+
+
+def test_psplib_demand_over_capacity_returns_422() -> None:
+    bad = SMALL_SM.replace("  3      1     4       2", "  3      1     4       9")
+    assert client.post("/api/rcpsp/psplib", json={"content": bad}).status_code == 422

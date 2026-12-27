@@ -18,15 +18,29 @@ from .models import (
 
 
 def parse_psplib_sm(source: Union[str, Path]) -> RCPSPInstance:
-    """Parse a standard Single-Mode PSPLIB (.sm) file (J30/J60/J90/J120)."""
+    """Parse a standard Single-Mode PSPLIB (.sm) file (J30/J60/J90/J120).
+
+    `source` is a file path, or the file's text when it spans several lines.
+    """
+    if isinstance(source, str) and "\n" in source:
+        return parse_psplib_text(source)
     path = Path(source)
     if path.exists():
-        text = path.read_text(encoding="utf-8", errors="ignore")
-        name = path.stem
-    else:
-        text = str(source)
-        name = "inline_psplib"
+        return parse_psplib_text(
+            path.read_text(encoding="utf-8", errors="ignore"), name=path.stem
+        )
+    return parse_psplib_text(str(source))
 
+
+def _section_index(lines: list[str], header: str) -> int:
+    for i, ln in enumerate(lines):
+        if ln.startswith(header):
+            return i
+    raise ValueError(f"thiếu mục '{header}'")
+
+
+def parse_psplib_text(text: str, name: str = "inline_psplib") -> RCPSPInstance:
+    """Parse PSPLIB (.sm) text. Never touches the filesystem (safe for API input)."""
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
 
     num_jobs = 0
@@ -43,9 +57,9 @@ def parse_psplib_sm(source: Union[str, Path]) -> RCPSPInstance:
                 num_res = int(m.group(1))
 
     # Parse PRECEDENCE RELATIONS
-    succ_idx = next(i for i, ln in enumerate(lines) if ln.startswith("PRECEDENCE RELATIONS"))
-    req_idx = next(i for i, ln in enumerate(lines) if ln.startswith("REQUESTS/DURATIONS"))
-    cap_idx = next(i for i, ln in enumerate(lines) if ln.startswith("RESOURCEAVAILABILITIES"))
+    succ_idx = _section_index(lines, "PRECEDENCE RELATIONS")
+    req_idx = _section_index(lines, "REQUESTS/DURATIONS")
+    cap_idx = _section_index(lines, "RESOURCEAVAILABILITIES")
 
     successors: list[list[int]] = [[] for _ in range(num_jobs)]
     for ln in lines[succ_idx + 2 : req_idx]:
@@ -71,6 +85,17 @@ def parse_psplib_sm(source: Union[str, Path]) -> RCPSPInstance:
 
     # Parse RESOURCEAVAILABILITIES
     capacities = [int(x) for x in lines[cap_idx + 2].split()[:num_res]]
+
+    if num_jobs < 1:
+        raise ValueError("không đọc được số công việc (jobs)")
+    if len(capacities) != num_res:
+        raise ValueError(f"cần {num_res} sức chứa tài nguyên, đọc được {len(capacities)}")
+    for j, req in enumerate(demands):
+        for k, r in enumerate(req):
+            if r > capacities[k]:
+                raise ValueError(
+                    f"công việc {j + 1} cần R{k + 1} = {r}, vượt sức chứa {capacities[k]}"
+                )
 
     return RCPSPInstance(
         name=name,

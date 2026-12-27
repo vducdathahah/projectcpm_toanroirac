@@ -11,7 +11,6 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from core import (
     ValidationError,
-    parse_psplib_sm,
     pert_monte_carlo,
     solve_cpm,
     solve_crashing_fulkerson,
@@ -20,7 +19,7 @@ from core import (
     update_progress,
     validate_project,
 )
-from core.io_psplib import project_to_rcpsp
+from core.io_psplib import parse_psplib_text, project_to_rcpsp
 
 from .schemas import (
     CPMRequest,
@@ -184,14 +183,14 @@ def api_rcpsp(req: RCPSPRequest) -> dict[str, Any]:
 @app.post("/api/rcpsp/psplib")
 def api_rcpsp_psplib(req: PSPLIBRequest) -> dict[str, Any]:
     try:
-        inst = parse_psplib_sm(req.content)
+        inst = parse_psplib_text(req.content)
         res = solve_rcpsp(
             inst,
             method=req.method,
             priority_rule=req.priority_rule,
             use_fbi=req.use_fbi,
         )
-        return asdict(res)
+        return {**asdict(res), "job_names": inst.names, "capacities": inst.capacities}
     except (ValidationError, ValueError, StopIteration, IndexError, KeyError) as exc:
         raise HTTPException(
             status_code=422,
