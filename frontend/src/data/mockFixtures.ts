@@ -1,7 +1,6 @@
 import {
   ConflictError,
   CrashingPoint,
-  DailyResourceUsage,
   Dependency,
   PertBin,
   ResourceCapacity,
@@ -24,7 +23,7 @@ export const MOCK_CAPACITIES: ResourceCapacity[] = [
   { name: "Thiết bị", capacity: 3, unit: "máy" },
 ];
 
-export const MOCK_SCHEDULED_TASKS: ScheduledTask[] = [
+export const MOCK_SCHEDULED_TASKS: Omit<ScheduledTask, "freeFloat">[] = [
   {
     id: "T1",
     name: "Khảo sát & dọn mặt bằng",
@@ -149,34 +148,6 @@ export const MOCK_CRITICAL_PATH = ["T1", "T2", "T4", "T6", "T7", "T9", "T10"];
 export const MOCK_INITIAL_INPUTS: TaskInput[] = MOCK_SCHEDULED_TASKS.map(
   ({ es: _es, ef: _ef, ls: _ls, lf: _lf, slack: _slack, isCritical: _ic, feasStart: _fs, feasEnd: _fe, ...rest }) => rest
 );
-
-// Helper thuần giao diện để tổng hợp hiển thị cột tài nguyên theo từng ngày từ lịch đã có sẵn
-export function buildDailyUsage(
-  tasks: ScheduledTask[],
-  mode: "early" | "feasible"
-): DailyResourceUsage[] {
-  const maxDay = tasks.reduce(
-    (acc, t) => Math.max(acc, mode === "early" ? t.ef : t.feasEnd),
-    0
-  );
-  const rows: DailyResourceUsage[] = [];
-  for (let d = 0; d < maxDay; d++) {
-    const usage: { [k: string]: number } = { "Nhân công": 0, "Thiết bị": 0 };
-    const activeTaskIds: string[] = [];
-    for (const t of tasks) {
-      const start = mode === "early" ? t.es : t.feasStart;
-      const end = mode === "early" ? t.ef : t.feasEnd;
-      if (d >= start && d < end) {
-        activeTaskIds.push(t.id);
-        for (const r of Object.keys(usage)) {
-          usage[r] += t.resources[r] ?? 0;
-        }
-      }
-    }
-    rows.push({ day: d + 1, usage, activeTaskIds });
-  }
-  return rows;
-}
 
 // Dữ liệu mẫu lỗi để kiểm thử khả năng hiển thị trực quan F1 & F7
 export const MOCK_CONFLICTS: Record<"cycle_error" | "maxlag_error", ConflictError> = {

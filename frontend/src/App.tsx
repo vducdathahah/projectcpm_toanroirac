@@ -1,16 +1,24 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  ApiCpmResponse,
   ApiCrashingPoint,
   ApiHttpError,
+  ApiProjectPayload,
+  ApiRcpspResponse,
+  PertOptions,
   PertResultView,
+  RcpspOptions,
+  buildProgressPlan,
   fetchSampleProject,
   formatTaskId,
   fromApiProject,
+  mergeProgressTasks,
   mergeScheduledTasks,
   postConstraints,
   postCpm,
   postCrashing,
   postPert,
+  postProgress,
   postRcpsp,
   postValidate,
   toApiProject,
@@ -32,12 +40,16 @@ import { NetworkDiagram } from "./components/NetworkDiagram";
 import { ResourceChart } from "./components/ResourceChart";
 import { TaskInputPanel } from "./components/TaskInputPanel";
 import { AnalyticsPanels } from "./components/AnalyticsPanels";
+import { ProgressPanel } from "./components/ProgressPanel";
+import { PsplibPanel, RcpspPanel } from "./components/RcpspPanels";
+import { buildDailyUsage, findOverloadedDays, fmtNum } from "./utils/schedule";
 import {
   Activity,
   AlertCircle,
   BarChart3,
   Calendar,
   CheckCircle2,
+  ClipboardCheck,
   FileWarning,
   GitFork,
   Layers,
@@ -46,34 +58,17 @@ import {
   RefreshCw,
 } from "lucide-react";
 
-type TabKey = "gantt" | "network" | "resources" | "analytics" | "input";
+type TabKey = "gantt" | "network" | "progress" | "resources" | "analytics" | "input";
 type ConnectionStatus = "loading" | "connected" | "error";
 
-function computeEsOverloadDays(
-  tasks: ScheduledTask[],
-  capacities: ResourceCapacity[],
-  projectDuration: number
-): number[] {
-  const maxDay = Math.ceil(projectDuration);
-  const overloadedDays: number[] = [];
-  for (let day = 0; day < maxDay; day++) {
-    let isOver = false;
-    for (const cap of capacities) {
-      let used = 0;
-      for (const t of tasks) {
-        if (day >= t.es && day < t.ef) {
-          used += t.resources[cap.name] ?? 0;
-        }
-      }
-      if (used > cap.capacity) {
-        isOver = true;
-        break;
-      }
-    }
-    if (isOver) overloadedDays.push(day + 1);
-  }
-  return overloadedDays;
+/** Lần tính CPM gần nhất, kèm đúng dữ liệu đã gửi để các bước sau không ghép nhầm. */
+interface Solved {
+  tasks: TaskInput[];
+  payload: ApiProjectPayload;
+  cpm: ApiCpmResponse;
 }
+
+const errorText = (err: unknown): string => (err instanceof Error ? err.message : "Lỗi không xác định.");
 
 export function App() {
   const [activeTab, setActiveTab] = useState<TabKey>("gantt");
@@ -91,20 +86,53 @@ export function App() {
   const [apiError, setApiError] = useState<string | null>(null);
   const [validationErrors, setValidationErrors] = useState<string[]>([]);
 
-  const [scheduledTasks, setScheduledTasks] = useState<ScheduledTask[]>([]);
-  const [earlyDuration, setEarlyDuration] = useState<number>(0);
-  const [criticalPath, setCriticalPath] = useState<string[]>([]);
-  const [criticalCount, setCriticalCount] = useState<number>(0);
-  const [feasibleDuration, setFeasibleDuration] = useState<number | null>(null);
+  const [solved, setSolved] = useState<Solved | null>(null);
+  const [pathIndex, setPathIndex] = useState<number>(0);
   const [conflict, setConflict] = useState<ConflictError | null>(null);
 
+  const [rcpspOptions, setRcpspOptions] = useState<RcpspOptions>({
+    method: "best",
+    priorityRule: "LFT",
+    useFbi: true,
+  });
+  const [rcpspState, setRcpspState] = useState<{
+    solved: Solved;
+    res: ApiRcpspResponse | null;
+    error: string | null;
+  } | null>(null);
+
+  const [statusDate, setStatusDate] = useState<number | null>(null);
+  const [progressState, setProgressState] = useState<{
+    solved: Solved;
+    res: ApiCpmResponse;
+    tasks: ScheduledTask[];
+  } | null>(null);
+  const [progressLoading, setProgressLoading] = useState<boolean>(false);
+  const [progressError, setProgressError] = useState<string | null>(null);
+
+  const [pertOptions, setPertOptions] = useState<PertOptions>({
+    nSamples: 5000,
+    seed: 42,
+    distribution: "beta_pert",
+    nBins: 12,
+  });
+  const [chosenDeadline, setChosenDeadline] = useState<number | null>(null);
   const [pertData, setPertData] = useState<PertResultView | null>(null);
+  const [pertLoading, setPertLoading] = useState<boolean>(false);
+  const [pertError, setPertError] = useState<string | null>(null);
   const [crashingPoints, setCrashingPoints] = useState<ApiCrashingPoint[]>([]);
   const [normalDuration, setNormalDuration] = useState<number | null>(null);
   const [minDuration, setMinDuration] = useState<number | null>(null);
   const [crashingMessage, setCrashingMessage] = useState<string>("");
 
   const [reloadTick, setReloadTick] = useState<number>(0);
+
+  // Ngày cập nhật, hạn PERT và đường găng đang xem thuộc về dự án cũ
+  const resetProjectChoices = useCallback(() => {
+    setStatusDate(null);
+    setChosenDeadline(null);
+    setPathIndex(0);
+  }, []);
 
   // 1) Tải dự án mẫu từ GET /api/sample-project khi mới mở web
   const loadSample = useCallback(async () => {
@@ -117,6 +145,7 @@ export function App() {
       setLocalTasks(parsed.tasks);
       setLocalDeps(parsed.dependencies);
       setCapacities(parsed.capacities);
+      resetProjectChoices();
       if (parsed.tasks.length > 0) {
         setSelectedTaskId(parsed.tasks[0].id);
       }
@@ -129,7 +158,7 @@ export function App() {
           : "Không kết nối được FastAPI."
       );
     }
-  }, []);
+  }, [resetProjectChoices]);
 
   useEffect(() => {
     loadSample();
@@ -155,6 +184,12 @@ export function App() {
     return localDeps;
   }, [localDeps, localTasks, scenario]);
 
+  // Payload không chứa % tiến độ: sửa % chỉ chạy lại F5, không chạy lại CPM/PERT/Crashing
+  const payloadKey = useMemo(
+    () => JSON.stringify(toApiProject(projectName, localTasks, activeDeps, capacities)),
+    [projectName, localTasks, activeDeps, capacities]
+  );
+
   // 2) Mỗi khi sửa task/phụ thuộc/kịch bản -> gọi thật FastAPI (trễ 350ms để mượt khi gõ)
   useEffect(() => {
     if (localTasks.length === 0) return;
@@ -166,7 +201,7 @@ export function App() {
       setValidationErrors([]);
       setConflict(null);
 
-      const payload = toApiProject(projectName, localTasks, activeDeps, capacities);
+      const payload = JSON.parse(payloadKey) as ApiProjectPayload;
 
       try {
         // Kịch bản mô phỏng lỗi Max-lag: gọi /api/constraints để lấy chu trình dương thật
@@ -221,28 +256,11 @@ export function App() {
           }
         }
 
-        // Gọi song song RCPSP, PERT, Crashing
-        const [rcpspRes, pertRes, crashRes] = await Promise.all([
-          postRcpsp(payload).catch(() => null),
-          postPert(payload, 5000, 12).catch(() => null),
-          postCrashing(payload).catch(() => null),
-        ]);
+        // RCPSP, PERT và tiến độ thực tế có effect riêng, chạy lại khi `solved` đổi
+        const crashRes = await postCrashing(payload).catch(() => null);
         if (cancelled) return;
 
-        const merged = mergeScheduledTasks(localTasks, payload, cpmRes, rcpspRes);
-        setScheduledTasks(merged);
-        setEarlyDuration(cpmRes.project_duration);
-        setCriticalCount(cpmRes.critical_tasks.length);
-        setCriticalPath(
-          (cpmRes.critical_paths[0] ?? cpmRes.critical_tasks).map((id) => formatTaskId(id))
-        );
-        setFeasibleDuration(rcpspRes ? rcpspRes.makespan : null);
-
-        if (pertRes) {
-          setPertData(toPertView(pertRes));
-        } else {
-          setPertData(null);
-        }
+        setSolved({ tasks: localTasks, payload, cpm: cpmRes });
 
         if (crashRes) {
           setCrashingPoints(crashRes.points);
@@ -274,16 +292,146 @@ export function App() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [projectName, localTasks, activeDeps, capacities, scenario]);
+    // localTasks chỉ dùng để ghép tên/mã; thay đổi ảnh hưởng lịch đều nằm trong payloadKey
+  }, [payloadKey, scenario]);
+
+  // 3) RCPSP (F6): chạy lại khi lịch hoặc tùy chọn bộ giải đổi
+  useEffect(() => {
+    if (!solved) return;
+    let cancelled = false;
+    postRcpsp(solved.payload, rcpspOptions)
+      .then((res) => !cancelled && setRcpspState({ solved, res, error: null }))
+      .catch((err) => !cancelled && setRcpspState({ solved, res: null, error: errorText(err) }));
+    return () => {
+      cancelled = true;
+    };
+  }, [solved, rcpspOptions]);
+
+  // 4) PERT (F3): hạn mục tiêu mặc định là thời gian CPM
+  const pertDeadline = chosenDeadline ?? Math.ceil(solved?.cpm.project_duration ?? 0);
+  useEffect(() => {
+    if (!solved) return;
+    let cancelled = false;
+    setPertLoading(true);
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await postPert(solved.payload, pertOptions, pertDeadline);
+        if (cancelled) return;
+        setPertData(toPertView(res));
+        setPertError(null);
+      } catch (err) {
+        if (cancelled) return;
+        setPertData(null);
+        setPertError(errorText(err));
+      }
+      setPertLoading(false);
+    }, 300);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [solved, pertOptions, pertDeadline]);
+
+  // 5) Tiến độ thực tế (F5)
+  const rcpspRes = rcpspState?.solved === solved ? rcpspState?.res ?? null : null;
+  const rcpspError = rcpspState?.solved === solved ? rcpspState?.error ?? null : null;
+
+  const scheduledTasks = useMemo<ScheduledTask[]>(
+    () => (solved ? mergeScheduledTasks(solved.tasks, solved.payload, solved.cpm, rcpspRes) : []),
+    [solved, rcpspRes]
+  );
+
+  const progressPlan = useMemo(() => {
+    const started = localTasks.some((t) => t.progress > 0) || (statusDate ?? 0) > 0;
+    // Chờ CPM tính xong nếu danh sách công việc vừa thay đổi
+    const inSync = solved?.tasks.length === localTasks.length && solved.tasks.every((t, i) => t.id === localTasks[i].id);
+    return solved && started && inSync
+      ? buildProgressPlan(localTasks, solved.payload, solved.cpm, statusDate)
+      : null;
+  }, [localTasks, solved, statusDate]);
+
+  useEffect(() => {
+    setProgressError(null);
+    if (!solved || !progressPlan || progressPlan.errors.length > 0) {
+      setProgressState(null);
+      setProgressLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setProgressLoading(true);
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await postProgress(solved.payload, progressPlan.payload);
+        if (cancelled) return;
+        const base = mergeScheduledTasks(solved.tasks, solved.payload, solved.cpm, null);
+        setProgressState({
+          solved,
+          res,
+          tasks: mergeProgressTasks(base, localTasks, solved.payload, progressPlan, res),
+        });
+      } catch (err) {
+        if (cancelled) return;
+        setProgressState(null);
+        setProgressError(errorText(err));
+      }
+      setProgressLoading(false);
+    }, 250);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+    // progressPlan đã phụ thuộc localTasks
+  }, [solved, progressPlan]);
+
+  const progressView = progressState?.solved === solved ? progressState : null;
+
+  const labelOf = useCallback(
+    (apiId: number): string => {
+      const idx = solved?.payload.tasks.findIndex((t) => t.id === apiId) ?? -1;
+      return solved?.tasks[idx]?.id ?? formatTaskId(apiId);
+    },
+    [solved]
+  );
+
+  const earlyDuration = solved?.cpm.project_duration ?? 0;
+  const criticalCount = solved?.cpm.critical_tasks.length ?? 0;
+  const criticalPaths = useMemo<string[][]>(
+    () => (solved?.cpm.critical_paths ?? []).map((p) => p.map(labelOf)),
+    [solved, labelOf]
+  );
+  const shownPath = Math.min(pathIndex, Math.max(0, criticalPaths.length - 1));
+
+  // Đường găng còn lại sau cập nhật: bỏ các việc đã xong khỏi từng đường rồi gộp trùng
+  const remainingPaths = useMemo<string[][]>(() => {
+    if (!progressView) return [];
+    const open = progressView.tasks.filter((t) => t.isCritical).map((t) => t.id);
+    const paths = progressView.res.critical_paths
+      .map((p) => p.map(labelOf).filter((id) => open.includes(id)))
+      .filter((p) => p.length > 0);
+    const unique = [...new Map(paths.map((p) => [p.join(">"), p])).values()];
+    return unique.length > 0 || open.length === 0 ? unique : [open];
+  }, [progressView, labelOf]);
+
+  // Lịch đang xem không còn dữ liệu (vd. vừa xóa tiến độ) thì quay về lịch sớm nhất
+  const viewMode: ScheduleMode =
+    (scheduleMode === "actual" && !progressView) || (scheduleMode === "feasible" && !rcpspRes)
+      ? "early"
+      : scheduleMode;
+  const viewTasks = useMemo<ScheduledTask[]>(() => {
+    if (viewMode === "actual" && progressView) return progressView.tasks;
+    const progressById = new Map(localTasks.map((t) => [t.id, t.progress]));
+    return scheduledTasks.map((t) => ({ ...t, progress: progressById.get(t.id) ?? t.progress }));
+  }, [viewMode, progressView, scheduledTasks, localTasks]);
 
   const overloadedDays = useMemo(
-    () => computeEsOverloadDays(scheduledTasks, capacities, earlyDuration),
-    [scheduledTasks, capacities, earlyDuration]
+    () => findOverloadedDays(buildDailyUsage(scheduledTasks, capacities, "early"), capacities),
+    [scheduledTasks, capacities]
   );
 
   const tabs: Array<{ id: TabKey; label: string; icon: React.ReactNode }> = [
     { id: "gantt", label: "Sơ đồ Gantt (F2)", icon: <Calendar className="w-4 h-4" /> },
     { id: "network", label: "Sơ đồ mạng (F2/F7)", icon: <GitFork className="w-4 h-4" /> },
+    { id: "progress", label: "Tiến độ thực tế (F5)", icon: <ClipboardCheck className="w-4 h-4" /> },
     { id: "resources", label: "Tài nguyên (F6)", icon: <BarChart3 className="w-4 h-4" /> },
     { id: "analytics", label: "PERT & Rút ngắn (F3/F4)", icon: <Activity className="w-4 h-4" /> },
     { id: "input", label: "Nhập liệu & Lỗi R6 (F1)", icon: <ListChecks className="w-4 h-4" /> },
@@ -398,26 +546,51 @@ export function App() {
           <div className="bg-white border border-slate-200 rounded-xl p-3.5 shadow-sm">
             <p className="text-[11px] font-medium text-slate-500">Thời gian sớm nhất (CPM)</p>
             <p className="text-xl font-bold font-mono text-slate-900 mt-0.5">
-              {earlyDuration > 0 ? `${earlyDuration} ngày` : "—"}
+              {earlyDuration > 0 ? `${fmtNum(earlyDuration)} ngày` : "—"}
             </p>
             <p className="text-[11px] text-rose-600 mt-0.5">
               {localTasks.length > 0
                 ? `${criticalCount}/${localTasks.length} công việc găng`
                 : "Đang tải..."}
             </p>
+            {progressView && (
+              <p className="text-[11px] text-sky-700 mt-0.5">
+                Theo thực tế (F5): {fmtNum(progressView.res.project_duration)} ngày (
+                {(progressView.res.delta_duration ?? 0) > 0 ? "+" : ""}
+                {fmtNum(progressView.res.delta_duration ?? 0)})
+              </p>
+            )}
           </div>
           <div className="bg-white border border-slate-200 rounded-xl p-3.5 shadow-sm">
-            <p className="text-[11px] font-medium text-slate-500">Đường găng (slack = 0)</p>
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[11px] font-medium text-slate-500">Đường găng (slack = 0)</p>
+              {criticalPaths.length > 1 && (
+                <button
+                  onClick={() => setPathIndex((shownPath + 1) % criticalPaths.length)}
+                  className="text-[11px] font-medium text-indigo-700 hover:underline whitespace-nowrap"
+                  title="Xem đường găng tiếp theo"
+                >
+                  {shownPath + 1}/{criticalPaths.length}
+                  {solved?.cpm.critical_paths_truncated ? "+" : ""} · Tiếp
+                </button>
+              )}
+            </div>
             <p className="text-xs font-mono font-semibold text-rose-700 mt-1.5 leading-snug">
-              {criticalPath.length > 0 ? criticalPath.join(" → ") : "—"}
+              {criticalPaths.length > 0 ? criticalPaths[shownPath].join(" → ") : "—"}
             </p>
           </div>
           <div className="bg-white border border-slate-200 rounded-xl p-3.5 shadow-sm">
             <p className="text-[11px] font-medium text-slate-500">Lịch khả thi (RCPSP)</p>
             <p className="text-xl font-bold font-mono text-emerald-700 mt-0.5">
-              {feasibleDuration !== null ? `${feasibleDuration} ngày` : "—"}
+              {rcpspRes ? `${rcpspRes.makespan} ngày` : "—"}
             </p>
-            <p className="text-[11px] text-slate-500 mt-0.5">Không vượt ngưỡng tài nguyên</p>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              {rcpspRes
+                ? `Cận dưới ${rcpspRes.best_lower_bound}, gap ${rcpspRes.gap_to_lb_pct.toFixed(1)}%`
+                : rcpspError
+                ? "Không có lịch, xem tab Tài nguyên"
+                : "Đang tải..."}
+            </p>
           </div>
           <div className="bg-white border border-slate-200 rounded-xl p-3.5 shadow-sm">
             <p className="text-[11px] font-medium text-slate-500">Ràng buộc quá tải trên ES</p>
@@ -437,11 +610,10 @@ export function App() {
         {/* Active View */}
         {activeTab === "gantt" && (
           <GanttChart
-            tasks={scheduledTasks.map((st) => {
-              const edited = localTasks.find((lt) => lt.id === st.id);
-              return edited ? { ...st, progress: edited.progress } : st;
-            })}
-            mode={scheduleMode}
+            tasks={viewTasks}
+            mode={viewMode}
+            hasActual={progressView !== null}
+            hasFeasible={rcpspRes !== null}
             onModeChange={setScheduleMode}
             selectedTaskId={selectedTaskId}
             onSelectTask={setSelectedTaskId}
@@ -458,18 +630,53 @@ export function App() {
           />
         )}
 
-        {activeTab === "resources" && (
-          <ResourceChart
-            tasks={scheduledTasks}
-            capacities={capacities}
-            mode={scheduleMode}
-            onModeChange={setScheduleMode}
+        {activeTab === "progress" && (
+          <ProgressPanel
+            tasks={localTasks}
+            scheduled={scheduledTasks}
+            actual={progressView?.tasks ?? null}
+            result={progressView?.res ?? null}
+            criticalPaths={remainingPaths}
+            plan={progressPlan}
+            statusDate={statusDate}
+            loading={progressLoading}
+            error={progressError}
+            onStatusDateChange={setStatusDate}
+            onTasksChange={setLocalTasks}
           />
+        )}
+
+        {activeTab === "resources" && (
+          <>
+            <ResourceChart
+              tasks={viewTasks}
+              capacities={capacities}
+              mode={viewMode}
+              onModeChange={setScheduleMode}
+              hasActual={progressView !== null}
+              hasFeasible={rcpspRes !== null}
+            />
+            <RcpspPanel
+              options={rcpspOptions}
+              onOptionsChange={setRcpspOptions}
+              result={rcpspRes}
+              error={rcpspError}
+              ignoresLags={localDeps.some((d) => d.type !== "FS" || d.lag !== 0 || d.maxLag !== undefined)}
+            />
+            <PsplibPanel />
+          </>
         )}
 
         {activeTab === "analytics" && (
           <AnalyticsPanels
             pert={pertData}
+            pertOptions={pertOptions}
+            onPertOptionsChange={setPertOptions}
+            pertDeadline={pertDeadline}
+            onPertDeadlineChange={setChosenDeadline}
+            pertLoading={pertLoading}
+            pertError={pertError}
+            labelOf={labelOf}
             crashingPoints={crashingPoints}
             normalDuration={normalDuration}
             minDuration={minDuration}
@@ -484,8 +691,10 @@ export function App() {
           <TaskInputPanel
             tasks={localTasks}
             dependencies={localDeps}
+            capacities={capacities}
             onTasksChange={setLocalTasks}
             onDependenciesChange={setLocalDeps}
+            onProjectReplaced={resetProjectChoices}
           />
         )}
 
@@ -494,7 +703,7 @@ export function App() {
             Đề tài 26 · ProjectCPM — Giao diện React/TypeScript kết nối trực tiếp Backend FastAPI.
           </span>
           <span>
-            F1–F7 · R6 Validation · PERT Monte Carlo (N=5000) · Fulkerson Crashing · RCPSP (LFT + FBI).
+            F1–F7 · R6 Validation · PERT Monte Carlo · Fulkerson Crashing · RCPSP (SSGS/PSGS + FBI).
           </span>
         </footer>
       </main>

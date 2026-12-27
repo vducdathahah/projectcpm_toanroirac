@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from "react";
 import { ResourceCapacity, ScheduledTask, ScheduleMode } from "../types/project";
-import { buildDailyUsage } from "../data/mockFixtures";
+import { buildDailyUsage, fmtNum } from "../utils/schedule";
 import { AlertCircle, BarChart3, CheckCircle2 } from "lucide-react";
 
 interface ResourceChartProps {
@@ -8,6 +8,8 @@ interface ResourceChartProps {
   capacities: ResourceCapacity[];
   mode: ScheduleMode;
   onModeChange: (mode: ScheduleMode) => void;
+  hasActual: boolean;
+  hasFeasible: boolean;
 }
 
 export const ResourceChart: React.FC<ResourceChartProps> = ({
@@ -15,12 +17,22 @@ export const ResourceChart: React.FC<ResourceChartProps> = ({
   capacities,
   mode,
   onModeChange,
+  hasActual,
+  hasFeasible,
 }) => {
-  const [selectedResource, setSelectedResource] = useState(capacities[0].name);
+  const [selectedResource, setSelectedResource] = useState(capacities[0]?.name ?? "");
   const [selectedDay, setSelectedDay] = useState<number | null>(null);
 
   const activeCap = capacities.find((c) => c.name === selectedResource) ?? capacities[0];
-  const dailyRows = useMemo(() => buildDailyUsage(tasks, mode), [tasks, mode]);
+  const dailyRows = useMemo(() => buildDailyUsage(tasks, capacities, mode), [tasks, capacities, mode]);
+
+  if (!activeCap || dailyRows.length === 0) {
+    return (
+      <div className="bg-white border border-slate-200 rounded-xl p-6 text-sm text-slate-500">
+        {activeCap ? "Chưa có lịch để vẽ biểu đồ tài nguyên." : "Dự án chưa khai báo tài nguyên."}
+      </div>
+    );
+  }
 
   const overloadedDays = dailyRows.filter(
     (r) => (r.usage[activeCap.name] ?? 0) > activeCap.capacity
@@ -71,9 +83,10 @@ export const ResourceChart: React.FC<ResourceChartProps> = ({
                 mode === "early" ? "bg-rose-600 text-white" : "text-slate-600 hover:bg-slate-100"
               }`}
             >
-              Lịch sớm nhất (có quá tải)
+              Lịch sớm nhất (CPM)
             </button>
             <button
+              disabled={!hasFeasible}
               onClick={() => {
                 onModeChange("feasible");
                 setSelectedDay(null);
@@ -84,8 +97,21 @@ export const ResourceChart: React.FC<ResourceChartProps> = ({
                   : "text-slate-600 hover:bg-slate-100"
               }`}
             >
-              Lịch khả thi mẫu (RCPSP)
+              Lịch khả thi (RCPSP)
             </button>
+            {hasActual && (
+              <button
+                onClick={() => {
+                  onModeChange("actual");
+                  setSelectedDay(null);
+                }}
+                className={`px-2.5 py-1 rounded-md font-medium transition ${
+                  mode === "actual" ? "bg-sky-600 text-white" : "text-slate-600 hover:bg-slate-100"
+                }`}
+              >
+                Theo thực tế (F5)
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -108,10 +134,12 @@ export const ResourceChart: React.FC<ResourceChartProps> = ({
               Các ngày quá tải:{" "}
               <span className="font-mono">
                 {overloadedDays
-                  .map((d) => `Ngày ${d.day} (${d.usage[activeCap.name]}/${activeCap.capacity})`)
+                  .map((d) => `Ngày ${d.day} (${fmtNum(d.usage[activeCap.name])}/${activeCap.capacity})`)
                   .join(", ")}
               </span>
-              . Hãy chuyển sang <em>Lịch khả thi mẫu</em> để xem kết quả minh họa sau khi điều phối.
+              .{mode !== "feasible" && hasFeasible && (
+                <> Hãy chuyển sang <em>Lịch khả thi (RCPSP)</em> để xem kết quả sau khi điều phối.</>
+              )}
             </div>
           </>
         ) : (
@@ -119,7 +147,7 @@ export const ResourceChart: React.FC<ResourceChartProps> = ({
             <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
             <div>
               <strong>Hợp lệ:</strong> Toàn bộ {dailyRows.length} ngày đều thỏa mãn ràng buộc tài nguyên{" "}
-              {activeCap.name} ≤ {activeCap.capacity} {activeCap.unit} (dữ liệu lịch khả thi mẫu tĩnh — thay thế bằng đầu ra RCPSP của Thành viên 3 khi tích hợp).
+              {activeCap.name} ≤ {activeCap.capacity} {activeCap.unit}.
             </div>
           </>
         )}

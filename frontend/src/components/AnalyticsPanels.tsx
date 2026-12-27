@@ -1,10 +1,18 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Activity, TrendingDown } from "lucide-react";
-import { ApiCrashingPoint, PertResultView } from "../api/client";
+import { ApiCrashingPoint, PertOptions, PertResultView } from "../api/client";
 import { TaskInput } from "../types/project";
 
 export interface AnalyticsPanelsProps {
   pert: PertResultView | null;
+  pertOptions: PertOptions;
+  onPertOptionsChange: (options: PertOptions) => void;
+  pertDeadline: number;
+  onPertDeadlineChange: (deadline: number) => void;
+  pertLoading: boolean;
+  pertError: string | null;
+  /** Đổi mã số của API về mã công việc hiển thị */
+  labelOf: (apiId: number) => string;
   crashingPoints: ApiCrashingPoint[];
   normalDuration: number | null;
   minDuration: number | null;
@@ -19,6 +27,13 @@ const fmt = (val: number, digits = 1): string =>
 
 export const AnalyticsPanels: React.FC<AnalyticsPanelsProps> = ({
   pert,
+  pertOptions,
+  onPertOptionsChange,
+  pertDeadline,
+  onPertDeadlineChange,
+  pertLoading,
+  pertError,
+  labelOf,
   crashingPoints,
   normalDuration,
   minDuration,
@@ -35,11 +50,11 @@ export const AnalyticsPanels: React.FC<AnalyticsPanelsProps> = ({
   const minD = minDuration !== null ? Math.ceil(minDuration) : 0;
   const maxD = normalDuration !== null ? Math.floor(normalDuration) : 0;
 
-  const pertSliderMin = pert ? Math.floor(pert.mcMin) : 0;
-  const pertSliderMax = pert ? Math.max(Math.ceil(pert.mcMax), pertSliderMin + 1) : 1;
+  // Luôn chứa hạn đang chọn để thanh trượt không hiển thị sai giá trị
+  const pertSliderMin = pert ? Math.min(Math.floor(pert.mcMin), Math.floor(pertDeadline)) : 0;
+  const pertSliderMax = pert ? Math.max(Math.ceil(pert.mcMax), Math.ceil(pertDeadline)) : 1;
 
   const [selectedDeadline, setSelectedDeadline] = useState<number>(maxD);
-  const [pertTarget, setPertTarget] = useState<number>(pertSliderMin);
 
   useEffect(() => {
     if (normalDuration !== null && minDuration !== null) {
@@ -48,17 +63,6 @@ export const AnalyticsPanels: React.FC<AnalyticsPanelsProps> = ({
       );
     }
   }, [minD, maxD, normalDuration, minDuration]);
-
-  useEffect(() => {
-    if (pert) {
-      const p80 = pert.percentiles?.P80 ?? pert.mcMean;
-      setPertTarget((prev) =>
-        prev < pertSliderMin || prev > pertSliderMax
-          ? Math.max(pertSliderMin, Math.min(pertSliderMax, Math.round(p80)))
-          : prev
-      );
-    }
-  }, [pert, pertSliderMin, pertSliderMax]);
 
   // Nội suy tuyến tính trên hàm lồi từng khúc từ Fulkerson
   const interpolated = useMemo(() => {
@@ -94,7 +98,7 @@ export const AnalyticsPanels: React.FC<AnalyticsPanelsProps> = ({
       const hiAmt = hi.crashed_amounts?.[k] ?? 0;
       const reduced = hiAmt + ratio * (loAmt - hiAmt);
       if (reduced > 1e-4) {
-        const tid = `T${k}`;
+        const tid = labelOf(Number(k));
         const found = tasks.find((t) => t.id === tid);
         crashedTasks.push({
           id: tid,
@@ -107,7 +111,7 @@ export const AnalyticsPanels: React.FC<AnalyticsPanelsProps> = ({
     crashedTasks.sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }));
 
     return { totalCost, crashedTasks };
-  }, [sortedPoints, selectedDeadline, tasks]);
+  }, [sortedPoints, selectedDeadline, tasks, labelOf]);
 
   if (loading && !pert && sortedPoints.length === 0) {
     return (
@@ -147,10 +151,8 @@ export const AnalyticsPanels: React.FC<AnalyticsPanelsProps> = ({
 
   // Biểu đồ PERT
   const maxCount = pert ? Math.max(1, ...pert.bins.map((b) => b.count)) : 1;
-  const cumProbAtTarget = pert
-    ? (pert.bins.filter((b) => b.end <= pertTarget).slice(-1)[0]?.cumProb ??
-        (pertTarget >= pert.mcMax ? 1 : 0)) * 100
-    : 0;
+  const pct = (p: number | null) => (p === null ? "—" : `${(p * 100).toFixed(1)}%`);
+  const patchPert = (change: Partial<PertOptions>) => onPertOptionsChange({ ...pertOptions, ...change });
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -167,6 +169,43 @@ export const AnalyticsPanels: React.FC<AnalyticsPanelsProps> = ({
             </span>
           )}
         </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs text-slate-600">
+          <label className="space-y-1">
+            <span>Phân phối</span>
+            <select
+              className="w-full border border-slate-300 rounded-lg px-2 py-1.5 bg-white"
+              value={pertOptions.distribution}
+              onChange={(e) => patchPert({ distribution: e.target.value as PertOptions["distribution"] })}
+            >
+              <option value="beta_pert">Beta-PERT</option>
+              <option value="triangular">Tam giác</option>
+            </select>
+          </label>
+          {(
+            [
+              ["Số mẫu", "nSamples", 100, 200000],
+              ["Seed", "seed", undefined, undefined],
+              ["Số cột", "nBins", 5, 100],
+            ] as const
+          ).map(([label, key, min, max]) => (
+            <label key={key} className="space-y-1">
+              <span>{label}</span>
+              <input
+                type="number"
+                min={min}
+                max={max}
+                step={1}
+                className="w-full border border-slate-300 rounded-lg px-2 py-1.5"
+                value={pertOptions[key]}
+                onChange={(e) => patchPert({ [key]: Math.trunc(Number(e.target.value)) })}
+              />
+            </label>
+          ))}
+        </div>
+        {pertError && (
+          <p className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg p-2.5">{pertError}</p>
+        )}
 
         {pert ? (
           <>
@@ -186,7 +225,7 @@ export const AnalyticsPanels: React.FC<AnalyticsPanelsProps> = ({
             </div>
 
             <div className="flex flex-wrap gap-1.5 text-[11px] font-mono">
-              {["P50", "P80", "P90", "P95"].map((key) =>
+              {["P10", "P50", "P80", "P90", "P95", "P99"].map((key) =>
                 pert.percentiles?.[key] !== undefined ? (
                   <span
                     key={key}
@@ -199,17 +238,17 @@ export const AnalyticsPanels: React.FC<AnalyticsPanelsProps> = ({
             </div>
 
             <div className="pt-1">
-              <div className="flex items-end gap-1.5 h-40 border-b border-slate-200 pb-1">
+              <div className="flex items-end gap-0.5 h-40 border-b border-slate-200 pb-1">
                 {pert.bins.map((b) => {
                   const hPct = (b.count / maxCount) * 100;
-                  const isWithin = b.end <= pertTarget;
+                  const isWithin = pert.deadline !== null && b.end <= pert.deadline;
                   return (
                     <div
-                      key={b.label}
+                      key={b.start}
                       className="flex-1 h-full flex flex-col justify-end items-center"
                       title={`${b.start.toFixed(1)}–${b.end.toFixed(1)} ngày: ${b.count} mẫu (${(b.cumProb * 100).toFixed(1)}% tích lũy)`}
                     >
-                      <span className="text-[9px] font-mono text-slate-500 mb-0.5">{b.count}</span>
+                      <span className="text-[9px] font-mono text-slate-500 mb-0.5">{pert.bins.length <= 15 ? b.count : ""}</span>
                       <div
                         style={{ height: `${hPct}%` }}
                         className={`w-full rounded-t transition-colors ${
@@ -220,13 +259,13 @@ export const AnalyticsPanels: React.FC<AnalyticsPanelsProps> = ({
                   );
                 })}
               </div>
-              <div className="flex gap-1.5 mt-1">
+              <div className="flex gap-0.5 mt-1">
                 {pert.bins.map((b, idx) => (
                   <div
-                    key={b.label}
+                    key={b.start}
                     className="flex-1 text-center text-[9px] font-mono text-slate-500 truncate"
                   >
-                    {idx % 2 === 0 || idx === pert.bins.length - 1 ? Math.round(b.start) : ""}
+                    {idx % Math.ceil(pert.bins.length / 8) === 0 ? Math.round(b.start) : ""}
                   </div>
                 ))}
               </div>
@@ -235,22 +274,38 @@ export const AnalyticsPanels: React.FC<AnalyticsPanelsProps> = ({
             <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 text-xs space-y-2">
               <div className="flex justify-between items-center">
                 <label className="text-slate-600 font-medium">Chọn hạn hoàn thành mục tiêu:</label>
-                <span className="font-mono font-semibold text-indigo-700">{pertTarget} ngày</span>
+                <span className="font-mono font-semibold text-indigo-700">{pertDeadline} ngày{pertLoading ? " · đang tính..." : ""}</span>
               </div>
               <input
                 type="range"
                 min={pertSliderMin}
                 max={pertSliderMax}
-                value={pertTarget}
-                onChange={(e) => setPertTarget(Number(e.target.value))}
+                value={pertDeadline}
+                onChange={(e) => onPertDeadlineChange(Number(e.target.value))}
                 className="w-full accent-indigo-600"
               />
               <p className="text-slate-700">
-                Xác suất tích lũy hoàn thành trước {pertTarget} ngày:{" "}
-                <strong className="font-mono text-indigo-700">
-                  {cumProbAtTarget.toFixed(1)}%
-                </strong>
+                Xác suất hoàn thành trong {pert.deadline ?? "—"} ngày: Monte Carlo{" "}
+                <strong className="font-mono text-indigo-700">{pct(pert.mcProbOnTime)}</strong>, giải tích (xấp xỉ
+                chuẩn) <strong className="font-mono text-slate-900">{pct(pert.analyticalProbOnTime)}</strong>
               </p>
+            </div>
+
+            <div className="text-xs space-y-1">
+              <p className="text-slate-600 font-medium">
+                Chỉ số găng (tỉ lệ mẫu mà công việc nằm trên đường găng)
+              </p>
+              {Object.entries(pert.criticalityIndex)
+                .sort(([a], [b]) => Number(a) - Number(b))
+                .map(([id, ci]) => (
+                  <div key={id} className="flex items-center gap-2">
+                    <span className="w-14 font-mono text-slate-700 truncate">{labelOf(Number(id))}</span>
+                    <div className="flex-1 h-2 rounded bg-slate-100">
+                      <div className="h-2 rounded bg-rose-500" style={{ width: `${ci * 100}%` }} />
+                    </div>
+                    <span className="w-12 text-right font-mono text-slate-600">{pct(ci)}</span>
+                  </div>
+                ))}
             </div>
           </>
         ) : (

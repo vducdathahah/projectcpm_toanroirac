@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Dependency, DependencyType, TaskInput, ValidationIssue } from "../types/project";
+import { Dependency, DependencyType, ResourceCapacity, TaskInput, ValidationIssue } from "../types/project";
 import {
   safeParseProjectJson,
   validateDependencyInput,
@@ -10,8 +10,11 @@ import { AlertTriangle, CheckCircle2, FileJson, Plus, Trash2 } from "lucide-reac
 interface TaskInputPanelProps {
   tasks: TaskInput[];
   dependencies: Dependency[];
+  capacities: ResourceCapacity[];
   onTasksChange: (tasks: TaskInput[]) => void;
   onDependenciesChange: (deps: Dependency[]) => void;
+  /** Gọi khi JSON thay toàn bộ dự án */
+  onProjectReplaced: () => void;
 }
 
 const BAD_JSON_SAMPLE = `{
@@ -27,8 +30,10 @@ const BAD_JSON_SAMPLE = `{
 export const TaskInputPanel: React.FC<TaskInputPanelProps> = ({
   tasks,
   dependencies,
+  capacities,
   onTasksChange,
   onDependenciesChange,
+  onProjectReplaced,
 }) => {
   const [newTask, setNewTask] = useState<TaskInput>({
     id: "",
@@ -41,7 +46,7 @@ export const TaskInputPanel: React.FC<TaskInputPanelProps> = ({
     dMax: 3,
     crashCost: 15,
     progress: 0,
-    resources: { "Nhân công": 2, "Thiết bị": 1 },
+    resources: Object.fromEntries(capacities.map((c) => [c.name, Math.min(1, c.capacity)])),
   });
 
   const [newDep, setNewDep] = useState<Dependency>({
@@ -72,7 +77,7 @@ export const TaskInputPanel: React.FC<TaskInputPanelProps> = ({
     }
     onTasksChange([...tasks, { ...newTask, id: newTask.id.trim(), name: newTask.name.trim() }]);
     setFeedback(
-      `Đã thêm công việc "${newTask.id.trim()}" cục bộ (kiểm tra R6 hợp lệ). Lưu ý: tính lại đường găng chờ kết nối API/lõi thuật toán Thành viên 1–2.`
+      `Đã thêm công việc "${newTask.id.trim()}" (kiểm tra R6 hợp lệ). Lịch và đường găng đang được tính lại.`
     );
     setNewTask({ ...newTask, id: "", name: "" });
   };
@@ -93,16 +98,20 @@ export const TaskInputPanel: React.FC<TaskInputPanelProps> = ({
     setFeedback(
       `Đã thêm ràng buộc ${newDep.from} → ${newDep.to} (${newDep.type}, lag=${newDep.lag}${
         newDep.maxLag !== undefined ? `, max=${newDep.maxLag}` : ""
-      }) cục bộ.`
+      }).`
     );
   };
 
   const handleValidateJson = () => {
-    const res = safeParseProjectJson(jsonText);
+    const res = safeParseProjectJson(
+      jsonText,
+      capacities.map((c) => c.name)
+    );
     setJsonIssues(res.issues);
     if (res.ok) {
       onTasksChange(res.tasks);
       onDependenciesChange(res.dependencies);
+      onProjectReplaced();
       setFeedback(`Đã nạp ${res.tasks.length} công việc và ${res.dependencies.length} quan hệ từ JSON hợp lệ.`);
     } else {
       setFeedback(null);
@@ -112,7 +121,7 @@ export const TaskInputPanel: React.FC<TaskInputPanelProps> = ({
   return (
     <div className="space-y-4">
       <div className="bg-amber-50 border border-amber-200 rounded-xl p-3.5 text-xs text-amber-900">
-        <strong>Phạm vi độc lập (R6 — Xử lý lỗi đầu vào):</strong> Form này kiểm tra toàn diện định dạng, miền giá trị, quan hệ tự lặp và đọc JSON an toàn không sập ứng dụng. Việc <em>tính lại đường găng CPM, phát hiện chu trình tổng quát (T1) và mâu thuẫn max-lag bằng Bellman-Ford (T5)</em> sẽ tự động hoạt động khi kết nối lõi thuật toán của nhóm.
+        <strong>Xử lý lỗi đầu vào (R6):</strong> Form này kiểm tra định dạng, miền giá trị, quan hệ tự lặp và đọc JSON an toàn. Mỗi thay đổi hợp lệ được gửi tới FastAPI để tính lại đường găng, phát hiện chu trình (T1) và mâu thuẫn max-lag (T5).
       </div>
 
       {feedback && (
@@ -172,6 +181,32 @@ export const TaskInputPanel: React.FC<TaskInputPanelProps> = ({
                 <input type="number" step="any" className="w-full border border-slate-300 rounded px-1.5 py-1" value={newTask.dMax} onChange={(e) => setNewTask({ ...newTask, dMax: Number(e.target.value) })} />
               </div>
             </label>
+            {capacities.length > 0 && (
+              <div className="space-y-1 col-span-2">
+                <span className="text-slate-600">Nhu cầu tài nguyên (F6)</span>
+                <div className="grid grid-cols-2 gap-2.5">
+                  {capacities.map((c) => (
+                    <label key={c.name} className="flex items-center gap-2">
+                      <span className="flex-1 text-slate-500">{c.name} (≤ {c.capacity})</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={c.capacity}
+                        step={1}
+                        className="w-16 border border-slate-300 rounded px-1.5 py-1"
+                        value={newTask.resources[c.name] ?? 0}
+                        onChange={(e) =>
+                          setNewTask({
+                            ...newTask,
+                            resources: { ...newTask.resources, [c.name]: Number(e.target.value) },
+                          })
+                        }
+                      />
+                    </label>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
           <div className="flex items-center justify-between pt-1">
             <button
@@ -378,8 +413,8 @@ export const TaskInputPanel: React.FC<TaskInputPanelProps> = ({
                           return;
                         }
                         setTaskIssues([]);
-                        onTasksChange(tasks.map((x) => (x.id === t.id ? { ...x, progress: val } : x)));
-                        setFeedback(`Đã cập nhật tiến độ thực tế cục bộ ${t.id} = ${val}% (chưa tính lại đường găng — chờ API backend).`);
+                        onTasksChange(tasks.map((x) => (x.id === t.id ? { ...x, progress: val, remaining: undefined } : x)));
+                        setFeedback(`Đã cập nhật tiến độ ${t.id} = ${val}%. Lịch theo thực tế được tính lại; xem và chỉnh chi tiết ở tab Tiến độ thực tế (F5).`);
                       }}
                       className="w-14 text-right border border-slate-300 rounded px-1.5 py-0.5 text-xs font-mono"
                     />%
