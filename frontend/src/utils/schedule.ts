@@ -24,7 +24,8 @@ export function buildDailyUsage(
     const [start, end] = taskWindow(t, mode);
     return { t, start, end };
   });
-  const horizon = Math.ceil(Math.max(0, ...items.map((i) => i.end)) - EPS);
+  const rawHorizon = items.reduce((m, i) => Math.max(m, i.end), 0);
+  const horizon = Number.isFinite(rawHorizon) ? Math.max(0, Math.ceil(rawHorizon - EPS)) : 0;
 
   return Array.from({ length: horizon }, (_, d) => {
     const active = items.filter((i) => i.end - i.start > EPS && i.start < d + 1 - EPS && i.end > d + EPS);
@@ -32,14 +33,17 @@ export function buildDailyUsage(
     const instants = [d, ...active.map((i) => i.start).filter((s) => s > d)];
     const usage: Record<string, number> = {};
     for (const cap of capacities) {
-      usage[cap.name] = Math.max(
-        ...instants.map((at) =>
-          active.reduce(
-            (sum, i) =>
-              i.start <= at + EPS && i.end > at + EPS ? sum + (i.t.resources[cap.name] ?? 0) : sum,
-            0
-          )
-        )
+      usage[cap.name] = instants.reduce(
+        (peak, at) =>
+          Math.max(
+            peak,
+            active.reduce(
+              (sum, i) =>
+                i.start <= at + EPS && i.end > at + EPS ? sum + (i.t.resources[cap.name] ?? 0) : sum,
+              0
+            )
+          ),
+        0
       );
     }
     return { day: d + 1, usage, activeTaskIds: active.map((i) => i.t.id) };

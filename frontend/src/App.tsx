@@ -195,7 +195,21 @@ export function App() {
 
   // 2) Mỗi khi sửa task/phụ thuộc/kịch bản -> gọi thật FastAPI (trễ 350ms để mượt khi gõ)
   useEffect(() => {
-    if (localTasks.length === 0) return;
+    if (localTasks.length === 0) {
+      setSolved(null);
+      setConflict(null);
+      setValidationErrors([]);
+      setCrashingPoints([]);
+      setNormalDuration(null);
+      setMinDuration(null);
+      setCrashingMessage("");
+      setPertData(null);
+      setPertError(null);
+      setRcpspState(null);
+      setProgressState(null);
+      setSolving(false);
+      return;
+    }
 
     let cancelled = false;
     const timer = window.setTimeout(async () => {

@@ -19,6 +19,7 @@ Dual / Min-Cost Flow view (Fulkerson, 1961):
 
 from __future__ import annotations
 
+import math
 from collections import deque
 from dataclasses import dataclass
 from typing import Optional
@@ -249,6 +250,8 @@ def solve_crashing_fulkerson(
     If `target_duration` is given, also interpolates the exact optimal crashing
     schedule at that duration in `target_point`.
     """
+    if target_duration is not None and (not math.isfinite(target_duration) or target_duration < 0):
+        raise ValidationError([f"target_duration phải hữu hạn và >= 0, nhận {target_duration}."])
     if validate:
         report = validate_project(project, require_crashing=True, check_dag=True)
         if not report.valid:

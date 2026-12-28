@@ -7,6 +7,7 @@ arrays (R8 optimization). Zero external solver dependencies.
 
 from __future__ import annotations
 
+import math
 from collections import deque
 from typing import Optional
 
@@ -432,8 +433,8 @@ def update_progress(
     completed = completed_tasks or {}
     in_prog = in_progress_remaining or {}
 
-    if status_date < 0:
-        raise ValidationError([f"Ngày cập nhật tiến độ (status_date) phải >= 0, nhận {status_date}."])
+    if not math.isfinite(status_date) or status_date < 0:
+        raise ValidationError([f"Ngày cập nhật tiến độ (status_date) phải hữu hạn và >= 0, nhận {status_date}."])
     valid_ids = {t.id for t in project.tasks}
     bad_completed = sorted(tid for tid in completed if tid not in valid_ids)
     bad_in_prog = sorted(tid for tid in in_prog if tid not in valid_ids)
@@ -443,9 +444,14 @@ def update_progress(
     if bad_in_prog:
         prog_errors.append(f"in_progress_remaining chứa mã công việc không tồn tại: {bad_in_prog}.")
     for tid, (a_start, a_dur) in completed.items():
-        if a_start < 0 or a_dur < 0:
+        if not (math.isfinite(a_start) and math.isfinite(a_dur)) or a_start < 0 or a_dur < 0:
             prog_errors.append(
-                f"Công việc {tid}: thời điểm bắt đầu/thời lượng thực tế phải >= 0 (nhận {a_start}, {a_dur})."
+                f"Công việc {tid}: thời điểm bắt đầu/thời lượng thực tế phải hữu hạn và >= 0 (nhận {a_start}, {a_dur})."
+            )
+    for tid, rem in in_prog.items():
+        if not math.isfinite(rem) or rem < 0:
+            prog_errors.append(
+                f"Công việc {tid}: thời gian còn lại phải hữu hạn và >= 0 (nhận {rem})."
             )
     if prog_errors:
         raise ValidationError(prog_errors)

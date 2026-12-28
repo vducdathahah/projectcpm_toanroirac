@@ -172,3 +172,40 @@ def test_cpm_progress_invalid_returns_422() -> None:
         },
     )
     assert r.status_code == 422
+
+    # Thời gian còn lại âm cũng phải trả 422
+    r_neg = client.post(
+        "/api/cpm/progress",
+        json={
+            "project": _sample(),
+            "status_date": 5.0,
+            "completed_tasks": {},
+            "in_progress_remaining": {"2": -1.0},
+        },
+    )
+    assert r_neg.status_code == 422
+
+
+def test_psplib_out_of_range_and_negative_return_422() -> None:
+    bad_zero_id = SMALL_SM.replace("   1        1          3           2   3   4", "   0        1          3           2   3   4")
+    assert client.post("/api/rcpsp/psplib", json={"content": bad_zero_id}).status_code == 422
+
+    bad_succ = SMALL_SM.replace("   2        1          1           5", "   2        1          1           99")
+    assert client.post("/api/rcpsp/psplib", json={"content": bad_succ}).status_code == 422
+
+    bad_dur = SMALL_SM.replace("  2      1     3       2", "  2      1    -3       2")
+    assert client.post("/api/rcpsp/psplib", json={"content": bad_dur}).status_code == 422
+
+    bad_cap = SMALL_SM.replace("    4", "   -4")
+    assert client.post("/api/rcpsp/psplib", json={"content": bad_cap}).status_code == 422
+
+    # Đảo thứ tự các mục phải trả 422 thay vì cắt sai dòng
+    swapped = (
+        "jobs (incl. supersource/sink ): 2\n"
+        "  - renewable : 1 R\n"
+        "REQUESTS/DURATIONS:\n"
+        "PRECEDENCE RELATIONS:\n"
+        "RESOURCEAVAILABILITIES:\n"
+        "R 1\n1\n"
+    )
+    assert client.post("/api/rcpsp/psplib", json={"content": swapped}).status_code == 422

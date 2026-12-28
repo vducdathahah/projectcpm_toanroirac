@@ -4,12 +4,17 @@ from __future__ import annotations
 
 from typing import Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from core.models import GeneralizedConstraint, PrecedenceEdge, Project, Task
 
 
-class TaskIn(BaseModel):
+class _StrictModel(BaseModel):
+    # Chặn NaN/Infinity trên toàn bộ trường số thực để tránh lỗi 500 hoặc sai lệch JSON
+    model_config = ConfigDict(allow_inf_nan=False)
+
+
+class TaskIn(_StrictModel):
     id: int
     name: str = Field(min_length=1)
     duration: float = Field(ge=0)
@@ -21,13 +26,13 @@ class TaskIn(BaseModel):
     resources: list[int] = Field(default_factory=list)
 
 
-class EdgeIn(BaseModel):
+class EdgeIn(_StrictModel):
     u: int
     v: int
     lag: float = 0.0
 
 
-class ConstraintIn(BaseModel):
+class ConstraintIn(_StrictModel):
     u: int
     v: int
     rel: Literal["FS", "SS", "FF", "SF"] = "FS"
@@ -36,7 +41,7 @@ class ConstraintIn(BaseModel):
     label: str = ""
 
 
-class ProjectIn(BaseModel):
+class ProjectIn(_StrictModel):
     name: str = "Untitled Project"
     tasks: list[TaskIn] = Field(min_length=1)
     edges: list[EdgeIn] = Field(default_factory=list)
@@ -45,12 +50,12 @@ class ProjectIn(BaseModel):
     resource_names: list[str] = Field(default_factory=list)
 
 
-class CPMRequest(BaseModel):
+class CPMRequest(_StrictModel):
     project: ProjectIn
     max_critical_paths: int = Field(default=50, ge=0, le=500)
 
 
-class ProgressUpdateRequest(BaseModel):
+class ProgressUpdateRequest(_StrictModel):
     project: ProjectIn
     status_date: float = Field(ge=0)
     completed_tasks: dict[int, tuple[float, float]] = Field(default_factory=dict)
@@ -58,7 +63,7 @@ class ProgressUpdateRequest(BaseModel):
     max_critical_paths: int = Field(default=50, ge=0, le=500)
 
 
-class PERTRequest(BaseModel):
+class PERTRequest(_StrictModel):
     project: ProjectIn
     n_samples: int = Field(default=5000, ge=100, le=200000)
     seed: int = 42
@@ -67,26 +72,26 @@ class PERTRequest(BaseModel):
     n_bins: int = Field(default=25, ge=5, le=100)
 
 
-class CrashingRequest(BaseModel):
+class CrashingRequest(_StrictModel):
     project: ProjectIn
     target_duration: Optional[float] = Field(default=None, ge=0)
 
 
-class RCPSPRequest(BaseModel):
+class RCPSPRequest(_StrictModel):
     project: ProjectIn
     method: Literal["serial", "parallel", "best"] = "best"
     priority_rule: Literal["LFT", "LST", "EFT", "EST", "MTS", "GRPW"] = "LFT"
     use_fbi: bool = True
 
 
-class PSPLIBRequest(BaseModel):
+class PSPLIBRequest(_StrictModel):
     content: str = Field(min_length=1)
     method: Literal["serial", "parallel", "best"] = "best"
     priority_rule: Literal["LFT", "LST", "EFT", "EST", "MTS", "GRPW"] = "LFT"
     use_fbi: bool = True
 
 
-class SRCPSPRequest(BaseModel):
+class SRCPSPRequest(_StrictModel):
     project: ProjectIn
     n_scenarios: int = Field(default=300, ge=20, le=5000)
     cv: float = Field(default=0.25, gt=0.0, le=1.0)

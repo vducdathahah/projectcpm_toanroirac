@@ -56,14 +56,18 @@ def parse_psplib_text(text: str, name: str = "inline_psplib") -> RCPSPInstance:
             if m:
                 num_res = int(m.group(1))
 
-    # Kiểm tra header trước khi cấp phát mảng tránh IndexError
+    # Kiểm tra header trước khi cấp phát mảng tránh IndexError / index âm
     if num_jobs < 1:
         raise ValueError("không đọc được số công việc (jobs)")
+    if num_res < 0:
+        raise ValueError(f"số lượng tài nguyên không hợp lệ: {num_res}")
 
     # Parse PRECEDENCE RELATIONS
     succ_idx = _section_index(lines, "PRECEDENCE RELATIONS")
     req_idx = _section_index(lines, "REQUESTS/DURATIONS")
     cap_idx = _section_index(lines, "RESOURCEAVAILABILITIES")
+    if not (succ_idx < req_idx < cap_idx):
+        raise ValueError("thứ tự các mục PSPLIB không hợp lệ")
 
     successors: list[list[int]] = [[] for _ in range(num_jobs)]
     for ln in lines[succ_idx + 2 : req_idx]:
@@ -73,8 +77,18 @@ def parse_psplib_text(text: str, name: str = "inline_psplib") -> RCPSPInstance:
         if len(parts) < 3:
             continue
         job = parts[0] - 1  # convert 1-based PSPLIB IDs to 0-based
+        if not (0 <= job < num_jobs):
+            raise ValueError(f"mã công việc ngoài phạm vi: {parts[0]} (cần 1..{num_jobs})")
         n_succ = parts[2]
-        successors[job] = [s - 1 for s in parts[3 : 3 + n_succ]]
+        if n_succ < 0 or len(parts) < 3 + n_succ:
+            raise ValueError(f"dòng quan hệ của công việc {parts[0]} thiếu dữ liệu hậu nhiệm")
+        succ_list: list[int] = []
+        for raw_s in parts[3 : 3 + n_succ]:
+            s = raw_s - 1
+            if not (0 <= s < num_jobs):
+                raise ValueError(f"mã hậu nhiệm ngoài phạm vi: {raw_s} (cần 1..{num_jobs})")
+            succ_list.append(s)
+        successors[job] = succ_list
 
     # Parse REQUESTS/DURATIONS
     durations = [0] * num_jobs
@@ -86,8 +100,16 @@ def parse_psplib_text(text: str, name: str = "inline_psplib") -> RCPSPInstance:
         if len(parts) < 3 + num_res:
             continue
         job = parts[0] - 1
-        durations[job] = parts[2]
-        demands[job] = parts[3 : 3 + num_res]
+        if not (0 <= job < num_jobs):
+            raise ValueError(f"mã công việc ngoài phạm vi ở REQUESTS/DURATIONS: {parts[0]}")
+        dur = parts[2]
+        req_vals = parts[3 : 3 + num_res]
+        if dur < 0:
+            raise ValueError(f"công việc {parts[0]} có thời lượng âm: {dur}")
+        if any(r < 0 for r in req_vals):
+            raise ValueError(f"công việc {parts[0]} có nhu cầu tài nguyên âm")
+        durations[job] = dur
+        demands[job] = req_vals
 
     # Parse RESOURCEAVAILABILITIES
     if cap_idx + 2 >= len(lines):
@@ -96,6 +118,8 @@ def parse_psplib_text(text: str, name: str = "inline_psplib") -> RCPSPInstance:
 
     if len(capacities) != num_res:
         raise ValueError(f"cần {num_res} sức chứa tài nguyên, đọc được {len(capacities)}")
+    if any(c < 0 for c in capacities):
+        raise ValueError("sức chứa tài nguyên không được âm")
     for j, req in enumerate(demands):
         for k, r in enumerate(req):
             if r > capacities[k]:
