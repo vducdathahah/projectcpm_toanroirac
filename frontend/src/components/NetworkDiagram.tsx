@@ -110,7 +110,13 @@ export const NetworkDiagram: React.FC<NetworkDiagramProps> = ({
   const [pan, setPan] = useState({ x: 20, y: 20 });
   const [draggingNode, setDraggingNode] = useState<string | null>(null);
   const [isPanning, setIsPanning] = useState(false);
-  const dragStartRef = useRef<{ x: number; y: number; origX: number; origY: number } | null>(null);
+  const dragStartRef = useRef<{
+    x: number;
+    y: number;
+    origX: number;
+    origY: number;
+    nodeId: string | null;
+  } | null>(null);
 
   const taskMap = Object.fromEntries(tasks.map((t) => [t.id, t]));
   const selectedTask = selectedTaskId ? taskMap[selectedTaskId] : null;
@@ -166,36 +172,43 @@ export const NetworkDiagram: React.FC<NetworkDiagramProps> = ({
   }
 
   const handleSvgMouseDown = (e: React.MouseEvent<SVGSVGElement>) => {
-    if (draggingNode) return;
+    if (e.button !== 0 || draggingNode) return;
     setIsPanning(true);
-    dragStartRef.current = { x: e.clientX, y: e.clientY, origX: pan.x, origY: pan.y };
+    dragStartRef.current = { x: e.clientX, y: e.clientY, origX: pan.x, origY: pan.y, nodeId: null };
   };
 
   const handleNodeMouseDown = (e: React.MouseEvent, id: string) => {
+    if (e.button !== 0) return;
     e.stopPropagation();
     const pos = positions[id] ?? { x: 100, y: 100 };
     setDraggingNode(id);
     onSelectTask?.(id);
-    dragStartRef.current = { x: e.clientX, y: e.clientY, origX: pos.x, origY: pos.y };
+    dragStartRef.current = { x: e.clientX, y: e.clientY, origX: pos.x, origY: pos.y, nodeId: id };
   };
 
   const handleMouseMove = (e: React.MouseEvent<SVGSVGElement>) => {
-    if (!dragStartRef.current) return;
-    const dx = e.clientX - dragStartRef.current.x;
-    const dy = e.clientY - dragStartRef.current.y;
-    if (draggingNode) {
+    const start = dragStartRef.current;
+    if (!start) return;
+    // Nếu chuột đã thả ở ngoài vùng SVG thì kết thúc thao tác kéo ngay để tránh dính kéo
+    if (e.buttons === 0) {
+      handleMouseUp();
+      return;
+    }
+    const dx = e.clientX - start.x;
+    const dy = e.clientY - start.y;
+    const nodeId = start.nodeId;
+    if (nodeId !== null) {
+      // Chụp trước tọa độ cục bộ để React updater không bao giờ đọc ref sau khi đã bị reset thành null
+      const nextX = start.origX + dx / zoom;
+      const nextY = start.origY + dy / zoom;
       setPositions((prev) => ({
         ...prev,
-        [draggingNode]: {
-          x: dragStartRef.current!.origX + dx / zoom,
-          y: dragStartRef.current!.origY + dy / zoom,
-        },
+        [nodeId]: { x: nextX, y: nextY },
       }));
-    } else if (isPanning) {
-      setPan({
-        x: dragStartRef.current.origX + dx,
-        y: dragStartRef.current.origY + dy,
-      });
+    } else {
+      const nextPanX = start.origX + dx;
+      const nextPanY = start.origY + dy;
+      setPan({ x: nextPanX, y: nextPanY });
     }
   };
 
