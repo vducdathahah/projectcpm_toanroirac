@@ -32,8 +32,8 @@ export const GanttChart: React.FC<GanttChartProps> = ({
   const isDone = (t: ScheduledTask) => mode === "actual" && t.progress >= 100;
 
   const visibleTasks = onlyCritical ? tasks.filter((t) => t.isCritical) : tasks;
-  const finish = Math.max(0, ...tasks.map((t) => taskWindow(t, mode)[1]));
-  const totalDays = Math.max(1, Math.ceil(finish - 1e-9)); // trục ngày luôn là số nguyên
+  const finish = tasks.reduce((m, t) => Math.max(m, taskWindow(t, mode)[1]), 0);
+  const totalDays = Number.isFinite(finish) ? Math.max(1, Math.ceil(finish - 1e-9)) : 1; // trục ngày luôn là số nguyên
   const modeTitle =
     mode === "early" ? "Sớm nhất" : mode === "feasible" ? "Khả thi RCPSP" : "Theo tiến độ thực tế";
   const days = Array.from({ length: totalDays + 1 }, (_, i) => i);

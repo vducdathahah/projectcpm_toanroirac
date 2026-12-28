@@ -181,7 +181,13 @@ export const PsplibPanel: React.FC = () => {
             onChange={async (e) => {
               const input = e.target;
               const file = input.files?.[0];
-              if (file) load(await file.text(), file.name);
+              if (file) {
+                try {
+                  load(await file.text(), file.name);
+                } catch {
+                  setError(`Không đọc được tệp "${file.name}". Vui lòng kiểm tra định dạng tệp văn bản.`);
+                }
+              }
               input.value = ""; // cho phép chọn lại đúng file đó
             }}
           />
@@ -220,7 +226,10 @@ export const PsplibPanel: React.FC = () => {
             Đỉnh sử dụng:{" "}
             <span className="font-mono">
               {result.capacities
-                .map((cap, k) => `R${k + 1} ${Math.max(0, ...(result.resource_profile[k] ?? []))}/${cap}`)
+                .map((cap, k) => {
+                  const peak = (result.resource_profile[k] ?? []).reduce((m, v) => Math.max(m, v), 0);
+                  return `R${k + 1} ${peak}/${cap}`;
+                })
                 .join(", ")}
             </span>
           </p>
@@ -320,7 +329,11 @@ export const SrcpspPanel: React.FC<{
             step={20}
             className="w-full border border-slate-300 rounded-lg px-2 py-1.5"
             value={options.nScenarios}
-            onChange={(e) => setOptions({ ...options, nScenarios: Math.max(20, Math.trunc(Number(e.target.value))) })}
+            onChange={(e) => {
+              const v = Number(e.target.value);
+              if (!Number.isFinite(v)) return;
+              setOptions({ ...options, nScenarios: Math.min(5000, Math.max(20, Math.trunc(v))) });
+            }}
           />
         </label>
         <label className="space-y-1">
@@ -332,7 +345,11 @@ export const SrcpspPanel: React.FC<{
             step={0.05}
             className="w-full border border-slate-300 rounded-lg px-2 py-1.5"
             value={options.cv}
-            onChange={(e) => setOptions({ ...options, cv: Math.max(0.05, Math.min(1, Number(e.target.value))) })}
+            onChange={(e) => {
+              const v = Number(e.target.value);
+              if (!Number.isFinite(v)) return;
+              setOptions({ ...options, cv: Math.max(0.05, Math.min(1, v)) });
+            }}
           />
         </label>
         <label className="space-y-1">
@@ -353,7 +370,11 @@ export const SrcpspPanel: React.FC<{
             step={1}
             className="w-full border border-slate-300 rounded-lg px-2 py-1.5"
             value={options.seed}
-            onChange={(e) => setOptions({ ...options, seed: Math.trunc(Number(e.target.value)) })}
+            onChange={(e) => {
+              const v = Number(e.target.value);
+              if (!Number.isFinite(v)) return;
+              setOptions({ ...options, seed: Math.trunc(v) });
+            }}
           />
         </label>
       </div>

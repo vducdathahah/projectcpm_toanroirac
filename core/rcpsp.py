@@ -403,6 +403,8 @@ def solve_rcpsp(
     use_fbi: bool = True,
 ) -> RCPSPResult:
     """Solve single-mode RCPSP instance using SSGS/PSGS + optional FBI."""
+    if inst.num_jobs < 1:
+        raise ValueError("RCPSP instance trống (num_jobs < 1).")
     t0 = time.perf_counter()
     preds = _build_predecessors(inst)
     topo = _topo_order(inst, preds)
@@ -555,7 +557,11 @@ def solve_rcpsp_multipass(
     """
     if max_schedules < 1:
         raise ValueError("max_schedules phải >= 1.")
+    if inst.num_jobs < 1:
+        raise ValueError("RCPSP instance trống (num_jobs < 1).")
 
+    if inst.num_jobs < 1:
+        raise ValueError("RCPSP instance trống (num_jobs < 1).")
     t0 = time.perf_counter()
     preds = _build_predecessors(inst)
     topo = _topo_order(inst, preds)

@@ -23,7 +23,7 @@ export interface AnalyticsPanelsProps {
 }
 
 const fmt = (val: number, digits = 1): string =>
-  Number.isInteger(val) ? String(val) : val.toFixed(digits);
+  !Number.isFinite(val) ? "—" : Number.isInteger(val) ? String(val) : val.toFixed(digits);
 
 export const AnalyticsPanels: React.FC<AnalyticsPanelsProps> = ({
   pert,
@@ -138,7 +138,7 @@ export const AnalyticsPanels: React.FC<AnalyticsPanelsProps> = ({
   const padB = 30;
   const chartMinD = sortedPoints.length > 0 ? sortedPoints[0].duration : 0;
   const chartMaxD = sortedPoints.length > 0 ? sortedPoints[sortedPoints.length - 1].duration : 1;
-  const rawMaxCost = Math.max(0, ...sortedPoints.map((p) => p.total_crash_cost));
+  const rawMaxCost = sortedPoints.reduce((m, p) => Math.max(m, p.total_crash_cost), 0);
   const maxCost = rawMaxCost > 0 ? Math.ceil(rawMaxCost / 50) * 50 : 50;
 
   const toX = (d: number) =>
@@ -150,7 +150,7 @@ export const AnalyticsPanels: React.FC<AnalyticsPanelsProps> = ({
   const yTicks = [0, 0.25, 0.5, 0.75, 1].map((r) => Math.round(maxCost * r));
 
   // Biểu đồ PERT
-  const maxCount = pert ? Math.max(1, ...pert.bins.map((b) => b.count)) : 1;
+  const maxCount = pert ? pert.bins.reduce((m, b) => Math.max(m, b.count), 1) : 1;
   const pct = (p: number | null) => (p === null ? "—" : `${(p * 100).toFixed(1)}%`);
   const patchPert = (change: Partial<PertOptions>) => onPertOptionsChange({ ...pertOptions, ...change });
 
@@ -198,7 +198,14 @@ export const AnalyticsPanels: React.FC<AnalyticsPanelsProps> = ({
                 step={1}
                 className="w-full border border-slate-300 rounded-lg px-2 py-1.5"
                 value={pertOptions[key]}
-                onChange={(e) => patchPert({ [key]: Math.trunc(Number(e.target.value)) })}
+                onChange={(e) => {
+                  const raw = Number(e.target.value);
+                  if (!Number.isFinite(raw)) return;
+                  let v = Math.trunc(raw);
+                  if (min !== undefined) v = Math.max(min, v);
+                  if (max !== undefined) v = Math.min(max, v);
+                  patchPert({ [key]: v });
+                }}
               />
             </label>
           ))}

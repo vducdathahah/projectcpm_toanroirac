@@ -121,6 +121,8 @@ def pert_monte_carlo(
         raise ValueError("n_samples phải >= 1.")
     if distribution not in ("beta_pert", "triangular"):
         raise ValueError(f"Phân phối không được hỗ trợ: {distribution}.")
+    if deadline is not None and (not math.isfinite(deadline) or deadline < 0):
+        raise ValueError(f"deadline phải hữu hạn và >= 0, nhận {deadline}.")
 
     report = validate_project(project, require_pert=True, check_dag=True)
     if not report.valid:

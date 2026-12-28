@@ -776,3 +776,22 @@ def test_solve_rcpsp_multipass_budget_and_feasibility() -> None:
     assert res.feasible
     assert verify_rcpsp_feasibility(inst, res.start_times)[0]
     assert res.makespan >= res.best_lower_bound
+
+
+def test_core_guards_nan_inf_and_empty_rcpsp() -> None:
+    sample = _sample_project_10()
+    with pytest.raises(ValidationError):
+        update_progress(sample, status_date=float("nan"))
+    with pytest.raises(ValidationError):
+        update_progress(sample, status_date=1.0, in_progress_remaining={1: -2.0})
+    with pytest.raises(ValidationError):
+        update_progress(sample, status_date=1.0, completed_tasks={1: (float("inf"), 1.0)})
+    with pytest.raises(ValidationError):
+        solve_crashing_fulkerson(sample, target_duration=float("nan"))
+    with pytest.raises(ValueError):
+        pert_monte_carlo(sample, n_samples=100, deadline=float("inf"))
+    empty_rcpsp = RCPSPInstance("empty", 0, [], [], [], [])
+    with pytest.raises(ValueError):
+        solve_rcpsp(empty_rcpsp)
+    with pytest.raises(ValueError):
+        solve_rcpsp_multipass(empty_rcpsp, max_schedules=10)

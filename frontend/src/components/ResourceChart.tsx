@@ -37,9 +37,9 @@ export const ResourceChart: React.FC<ResourceChartProps> = ({
   const overloadedDays = dailyRows.filter(
     (r) => (r.usage[activeCap.name] ?? 0) > activeCap.capacity
   );
-  const maxUsage = Math.max(
-    activeCap.capacity + 2,
-    ...dailyRows.map((r) => r.usage[activeCap.name] ?? 0)
+  const maxUsage = dailyRows.reduce(
+    (m, r) => Math.max(m, r.usage[activeCap.name] ?? 0),
+    activeCap.capacity + 2
   );
 
   const chartHeight = 220;

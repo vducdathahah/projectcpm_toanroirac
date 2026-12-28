@@ -36,7 +36,7 @@ function computeAutoLayout(
   }
   for (const d of dependencies) {
     if (idSet.has(d.from) && idSet.has(d.to) && d.from !== d.to) {
-      adj.get(d.from)!.push(d.to);
+      adj.get(d.from)?.push(d.to);
       indeg.set(d.to, (indeg.get(d.to) ?? 0) + 1);
     }
   }
@@ -62,8 +62,9 @@ function computeAutoLayout(
   const layers = new Map<number, string[]>();
   for (const id of ids) {
     const lv = level.get(id) ?? 0;
-    if (!layers.has(lv)) layers.set(lv, []);
-    layers.get(lv)!.push(id);
+    const col = layers.get(lv) ?? [];
+    col.push(id);
+    layers.set(lv, col);
   }
 
   const out: Record<string, { x: number; y: number }> = {};
