@@ -126,3 +126,49 @@ def test_psplib_long_content_is_not_treated_as_path() -> None:
 def test_psplib_demand_over_capacity_returns_422() -> None:
     bad = SMALL_SM.replace("  3      1     4       2", "  3      1     4       9")
     assert client.post("/api/rcpsp/psplib", json={"content": bad}).status_code == 422
+
+
+def test_maxlag_conflict_returns_positive_cycle() -> None:
+    # Kiểm chứng kịch bản maxlag_error trên frontend (T2->T7, min=0 <= max=5) đi vào Bellman-Ford
+    proj = _sample()
+    proj["constraints"].append(
+        {"u": 2, "v": 7, "rel": "FS", "min_lag": 0.0, "max_lag": 5.0, "label": "T2→T7 (FS)"}
+    )
+    r = client.post("/api/constraints", json=proj)
+    assert r.status_code == 200
+    body = r.json()
+    assert body["feasible"] is False
+    assert body["cycle_weight"] == 3.0
+    assert body["positive_cycle"][0] == body["positive_cycle"][-1]
+    assert len(body["positive_cycle"]) >= 4
+
+
+def test_stochastic_rcpsp_endpoint() -> None:
+    r = client.post(
+        "/api/rcpsp/stochastic",
+        json={
+            "project": _sample(),
+            "n_scenarios": 40,
+            "cv": 0.2,
+            "distribution": "triangular",
+            "seed": 42,
+        },
+    )
+    assert r.status_code == 200
+    body = r.json()
+    assert body["best_policy"] in body["policies"]
+    assert set(body["policies"].keys()) == {"RB_det_FBI", "List_LFT", "List_FBI"}
+    assert body["policies"][body["best_policy"]]["mean"] > 0
+
+
+def test_cpm_progress_invalid_returns_422() -> None:
+    r = client.post(
+        "/api/cpm/progress",
+        json={
+            "project": _sample(),
+            "status_date": 5.0,
+            "completed_tasks": {"999": [0.0, 2.0]},
+            "in_progress_remaining": {},
+        },
+    )
+    assert r.status_code == 422

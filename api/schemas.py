@@ -86,6 +86,14 @@ class PSPLIBRequest(BaseModel):
     use_fbi: bool = True
 
 
+class SRCPSPRequest(BaseModel):
+    project: ProjectIn
+    n_scenarios: int = Field(default=300, ge=20, le=5000)
+    cv: float = Field(default=0.25, gt=0.0, le=1.0)
+    distribution: Literal["triangular", "lognormal"] = "triangular"
+    seed: int = 42
+
+
 def to_core_project(payload: ProjectIn) -> Project:
     tasks = [
         Task(

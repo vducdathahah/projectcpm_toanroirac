@@ -20,6 +20,7 @@ import {
   postPert,
   postProgress,
   postRcpsp,
+  postStochasticRcpsp,
   postValidate,
   toApiProject,
   toCycleConflict,
@@ -41,7 +42,7 @@ import { ResourceChart } from "./components/ResourceChart";
 import { TaskInputPanel } from "./components/TaskInputPanel";
 import { AnalyticsPanels } from "./components/AnalyticsPanels";
 import { ProgressPanel } from "./components/ProgressPanel";
-import { PsplibPanel, RcpspPanel } from "./components/RcpspPanels";
+import { PsplibPanel, RcpspPanel, SrcpspPanel } from "./components/RcpspPanels";
 import { buildDailyUsage, findOverloadedDays, fmtNum } from "./utils/schedule";
 import {
   Activity,
@@ -175,11 +176,13 @@ export function App() {
       return [...localDeps, { from, to, type: "FS", lag: 0 }];
     }
     if (scenario === "maxlag_error") {
+      // Dùng ràng buộc đơn lẻ hợp lệ (min=0 <= max=5) nhưng mâu thuẫn với đường T2->T4->T7 (d2+d4 >= 14 => S7-F2 >= 8 > 5)
+      // để Bellman-Ford (T5) phát hiện và trả về chu trình dương thật sự thay vì bị chặn sớm ở bước validate cú pháp.
       const hasT2 = localTasks.some((t) => t.id === "T2");
-      const hasT4 = localTasks.some((t) => t.id === "T4");
+      const hasT7 = localTasks.some((t) => t.id === "T7");
       const from = hasT2 ? "T2" : localTasks[0].id;
-      const to = hasT4 ? "T4" : localTasks[1].id;
-      return [...localDeps, { from, to, type: "FS", lag: 1, maxLag: 0 }];
+      const to = hasT7 ? "T7" : localTasks[localTasks.length - 1].id;
+      return [...localDeps, { from, to, type: "FS", lag: 0, maxLag: 5 }];
     }
     return localDeps;
   }, [localDeps, localTasks, scenario]);
@@ -204,15 +207,28 @@ export function App() {
       const payload = JSON.parse(payloadKey) as ApiProjectPayload;
 
       try {
-        // Kịch bản mô phỏng lỗi Max-lag: gọi /api/constraints để lấy chu trình dương thật
+        // Kịch bản mô phỏng lỗi Max-lag: gọi /api/constraints để lấy chu trình dương thật từ Bellman-Ford (T5)
         if (scenario === "maxlag_error") {
-          const conRes = await postConstraints(payload);
-          if (cancelled) return;
-          if (!conRes.feasible) {
-            setConflict(toMaxLagConflict(conRes));
-            setValidationErrors(conRes.cycle_explanations);
+          try {
+            const conRes = await postConstraints(payload);
+            if (cancelled) return;
+            if (!conRes.feasible) {
+              setConflict(toMaxLagConflict(conRes));
+              setValidationErrors(conRes.cycle_explanations);
+            } else {
+              setValidationErrors([]);
+            }
+            setStatus("connected");
+          } catch (err) {
+            if (cancelled) return;
+            if (err instanceof ApiHttpError && err.status === 422) {
+              setConflict(toCycleConflict(err.errors, [localTasks[0].id, localTasks[localTasks.length - 1].id]));
+              setValidationErrors(err.errors);
+              setStatus("connected");
+            } else {
+              throw err;
+            }
           }
-          setStatus("connected");
           setSolving(false);
           return;
         }
@@ -484,7 +500,7 @@ export function App() {
             >
               <option value="normal">Dự án mẫu 10 việc (Chuẩn DAG)</option>
               <option value="cycle_error">Kiểm thử lỗi: Chu trình F1 (T4→T7→T4)</option>
-              <option value="maxlag_error">Kiểm thử lỗi: Mâu thuẫn Max-lag F7 (T2→T4: +1 &gt; 0)</option>
+              <option value="maxlag_error">Kiểm thử lỗi: Mâu thuẫn Max-lag F7 (T2→T7 max 5 &lt; 8)</option>
             </select>
           </div>
         </div>
@@ -663,6 +679,11 @@ export function App() {
               error={rcpspError}
               ignoresLags={localDeps.some((d) => d.type !== "FS" || d.lag !== 0 || d.maxLag !== undefined)}
             />
+            {solved && (
+              <SrcpspPanel
+                onRun={(opts) => postStochasticRcpsp(solved.payload, opts)}
+              />
+            )}
             <PsplibPanel />
           </>
         )}

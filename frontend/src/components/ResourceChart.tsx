@@ -63,7 +63,7 @@ export const ResourceChart: React.FC<ResourceChartProps> = ({
                 key={c.name}
                 onClick={() => setSelectedResource(c.name)}
                 className={`px-2.5 py-1 rounded-md font-medium transition ${
-                  selectedResource === c.name
+                  activeCap.name === c.name
                     ? "bg-slate-800 text-white"
                     : "text-slate-600 hover:bg-slate-100"
                 }`}

@@ -1,4 +1,4 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ConflictError, Dependency, ScheduledTask } from "../types/project";
 import { INITIAL_NODE_POSITIONS } from "../data/mockFixtures";
 import { AlertTriangle, GitFork, RotateCcw, ZoomIn, ZoomOut } from "lucide-react";
@@ -13,6 +13,69 @@ interface NetworkDiagramProps {
 
 const NODE_W = 148;
 const NODE_H = 74;
+const EPS = 1e-6;
+
+/** Tính bố cục phân tầng cho các công việc chưa có tọa độ mặc định (khi thêm mới / nhập JSON). */
+function computeAutoLayout(
+  tasks: ScheduledTask[],
+  dependencies: Dependency[]
+): Record<string, { x: number; y: number }> {
+  const layout: Record<string, { x: number; y: number }> = { ...INITIAL_NODE_POSITIONS };
+  const ids = tasks.map((t) => t.id);
+  const allKnown = ids.length > 0 && ids.every((id) => layout[id] !== undefined);
+  if (allKnown) return layout;
+
+  const idSet = new Set(ids);
+  const indeg = new Map<string, number>();
+  const adj = new Map<string, string[]>();
+  const level = new Map<string, number>();
+  for (const id of ids) {
+    indeg.set(id, 0);
+    adj.set(id, []);
+    level.set(id, 0);
+  }
+  for (const d of dependencies) {
+    if (idSet.has(d.from) && idSet.has(d.to) && d.from !== d.to) {
+      adj.get(d.from)!.push(d.to);
+      indeg.set(d.to, (indeg.get(d.to) ?? 0) + 1);
+    }
+  }
+  const queue = ids.filter((id) => (indeg.get(id) ?? 0) === 0);
+  const visited = new Set<string>();
+  while (queue.length > 0) {
+    const u = queue.shift()!;
+    visited.add(u);
+    const lu = level.get(u) ?? 0;
+    for (const v of adj.get(u) ?? []) {
+      level.set(v, Math.max(level.get(v) ?? 0, lu + 1));
+      const nextDeg = (indeg.get(v) ?? 1) - 1;
+      indeg.set(v, nextDeg);
+      if (nextDeg === 0) queue.push(v);
+    }
+  }
+  // Với node nằm trong chu trình chưa được xếp tầng, gán tầng mặc định theo thứ tự
+  let maxLv = Math.max(0, ...Array.from(level.values()));
+  ids.forEach((id) => {
+    if (!visited.has(id)) level.set(id, maxLv);
+  });
+
+  const layers = new Map<number, string[]>();
+  for (const id of ids) {
+    const lv = level.get(id) ?? 0;
+    if (!layers.has(lv)) layers.set(lv, []);
+    layers.get(lv)!.push(id);
+  }
+
+  const out: Record<string, { x: number; y: number }> = {};
+  maxLv = Math.max(0, ...Array.from(layers.keys()));
+  for (let lv = 0; lv <= maxLv; lv++) {
+    const col = layers.get(lv) ?? [];
+    col.forEach((id, rowIdx) => {
+      out[id] = { x: 60 + lv * 200, y: 60 + rowIdx * 120 };
+    });
+  }
+  return out;
+}
 
 export const NetworkDiagram: React.FC<NetworkDiagramProps> = ({
   tasks,
@@ -21,9 +84,28 @@ export const NetworkDiagram: React.FC<NetworkDiagramProps> = ({
   selectedTaskId,
   onSelectTask,
 }) => {
+  const defaultPositions = useMemo(
+    () => computeAutoLayout(tasks, dependencies),
+    [tasks, dependencies]
+  );
   const [positions, setPositions] = useState<Record<string, { x: number; y: number }>>(
     INITIAL_NODE_POSITIONS
   );
+
+  // Bổ sung tọa độ tự động khi xuất hiện công việc mới chưa có vị trí
+  useEffect(() => {
+    setPositions((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const t of tasks) {
+        if (!next[t.id] && defaultPositions[t.id]) {
+          next[t.id] = defaultPositions[t.id];
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [tasks, defaultPositions]);
   const [zoom, setZoom] = useState(0.88);
   const [pan, setPan] = useState({ x: 20, y: 20 });
   const [draggingNode, setDraggingNode] = useState<string | null>(null);
@@ -47,7 +129,7 @@ export const NetworkDiagram: React.FC<NetworkDiagramProps> = ({
     const v = taskMap[d.to];
     const isCrit =
       !conflict &&
-      Boolean(u?.isCritical && v?.isCritical && u.ef + d.lag === v.es);
+      Boolean(u?.isCritical && v?.isCritical && Math.abs(u.ef + d.lag - v.es) < EPS);
     const conflictMatch = conflict?.cycleEdges.find(
       (ce) => ce.from === d.from && ce.to === d.to
     );
@@ -124,7 +206,7 @@ export const NetworkDiagram: React.FC<NetworkDiagramProps> = ({
   };
 
   const resetView = () => {
-    setPositions(INITIAL_NODE_POSITIONS);
+    setPositions(defaultPositions);
     setZoom(0.88);
     setPan({ x: 20, y: 20 });
   };
@@ -176,7 +258,11 @@ export const NetworkDiagram: React.FC<NetworkDiagramProps> = ({
             </p>
             <p className="mt-0.5 text-rose-700">{conflict.explanation}</p>
             <p className="mt-1 font-mono text-[11px] text-rose-900">
-              Chu trình: {conflict.cycleNodes.join(" → ")} → {conflict.cycleNodes[0]}
+              Chu trình:{" "}
+              {conflict.cycleNodes.length > 1 &&
+              conflict.cycleNodes[0] === conflict.cycleNodes[conflict.cycleNodes.length - 1]
+                ? conflict.cycleNodes.join(" → ")
+                : [...conflict.cycleNodes, conflict.cycleNodes[0]].filter(Boolean).join(" → ")}
             </p>
           </div>
         </div>
@@ -344,7 +430,7 @@ export const NetworkDiagram: React.FC<NetworkDiagramProps> = ({
                       fontSize={9.5}
                       fontFamily="monospace"
                       fontWeight={600}
-                      fill={t.slack === 0 ? "#e11d48" : "#d97706"}
+                      fill={Math.abs(t.slack) < EPS ? "#e11d48" : "#d97706"}
                     >
                       {t.slack}/{t.freeFloat}
                     </text>
@@ -407,7 +493,7 @@ export const NetworkDiagram: React.FC<NetworkDiagramProps> = ({
                   <div className="text-slate-400">Dự trữ toàn phần (TF)</div>
                   <div
                     className={`font-semibold ${
-                      selectedTask.slack === 0 ? "text-rose-600" : "text-amber-600"
+                      Math.abs(selectedTask.slack) < EPS ? "text-rose-600" : "text-amber-600"
                     }`}
                   >
                     {selectedTask.slack} ngày

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 from .models import Project
@@ -52,28 +53,28 @@ def validate_project(
     num_res = len(project.resource_capacities)
 
     for t in project.tasks:
-        if t.duration < 0:
-            errors.append(f"Công việc {t.id} ({t.name}) có thời lượng âm: {t.duration}.")
+        if not math.isfinite(t.duration) or t.duration < 0:
+            errors.append(f"Công việc {t.id} ({t.name}) có thời lượng không hợp lệ/âm: {t.duration}.")
         if require_pert:
             a = t.optimistic if t.optimistic is not None else t.duration
             m = t.most_likely if t.most_likely is not None else t.duration
             b = t.pessimistic if t.pessimistic is not None else t.duration
-            if a < 0 or m < 0 or b < 0:
-                errors.append(f"Công việc {t.id}: bộ ba PERT (a, m, b) phải không âm.")
-            if not (a <= m <= b):
+            if not (math.isfinite(a) and math.isfinite(m) and math.isfinite(b)) or a < 0 or m < 0 or b < 0:
+                errors.append(f"Công việc {t.id}: bộ ba PERT (a, m, b) phải hữu hạn và không âm.")
+            elif not (a <= m <= b):
                 errors.append(
                     f"Công việc {t.id}: bộ ba PERT sai thứ tự (a={a}, m={m}, b={b}); cần a <= m <= b."
                 )
         if require_crashing:
             d_min = t.eff_min_duration
-            if d_min < 0:
-                errors.append(f"Công việc {t.id}: thời lượng rút ngắn tối thiểu âm ({d_min}).")
-            if d_min > t.duration + 1e-12:
+            if not math.isfinite(d_min) or d_min < 0:
+                errors.append(f"Công việc {t.id}: thời lượng rút ngắn tối thiểu không hợp lệ/âm ({d_min}).")
+            elif math.isfinite(t.duration) and d_min > t.duration + 1e-12:
                 errors.append(
                     f"Công việc {t.id}: crash_duration ({d_min}) > duration ({t.duration})."
                 )
-            if t.crash_cost_per_unit < 0:
-                errors.append(f"Công việc {t.id}: chi phí rút ngắn âm ({t.crash_cost_per_unit}).")
+            if not math.isfinite(t.crash_cost_per_unit) or t.crash_cost_per_unit < 0:
+                errors.append(f"Công việc {t.id}: chi phí rút ngắn không hợp lệ/âm ({t.crash_cost_per_unit}).")
         if require_resources and num_res > 0:
             if len(t.resources) not in (0, num_res):
                 errors.append(
@@ -93,6 +94,8 @@ def validate_project(
             errors.append(f"Cạnh ({e.u}, {e.v}) tham chiếu công việc không tồn tại.")
         elif e.u == e.v:
             errors.append(f"Phát hiện tự khuyên (self-loop) tại công việc {e.u}.")
+        if not math.isfinite(e.lag):
+            errors.append(f"Cạnh ({e.u}, {e.v}) có độ trễ không hữu hạn: {e.lag}.")
         if (e.u, e.v) in edge_pairs:
             warnings.append(f"Cạnh trùng lặp ({e.u}, {e.v}) sẽ được hợp nhất theo độ trễ lớn nhất.")
         edge_pairs.add((e.u, e.v))
@@ -104,7 +107,17 @@ def validate_project(
             errors.append(f"Ràng buộc tự tham chiếu tại công việc {c.u}.")
         if c.rel not in ("FS", "SS", "FF", "SF"):
             errors.append(f"Loại ràng buộc không hợp lệ: {c.rel}.")
-        if c.min_lag is not None and c.max_lag is not None and c.min_lag > c.max_lag + 1e-12:
+        if c.min_lag is not None and not math.isfinite(c.min_lag):
+            errors.append(f"Ràng buộc ({c.u}, {c.v}, {c.rel}): min_lag không hữu hạn ({c.min_lag}).")
+        if c.max_lag is not None and not math.isfinite(c.max_lag):
+            errors.append(f"Ràng buộc ({c.u}, {c.v}, {c.rel}): max_lag không hữu hạn ({c.max_lag}).")
+        if (
+            c.min_lag is not None
+            and c.max_lag is not None
+            and math.isfinite(c.min_lag)
+            and math.isfinite(c.max_lag)
+            and c.min_lag > c.max_lag + 1e-12
+        ):
             errors.append(
                 f"Ràng buộc ({c.u}, {c.v}, {c.rel}): min_lag ({c.min_lag}) > max_lag ({c.max_lag})."
             )

@@ -2,7 +2,7 @@
   "name": "projectcpm-frontend",
   "private": true,
   "version": "0.1.0",
-  "description": "Giao diện React + TypeScript độc lập cho Đề tài 26 (ProjectCPM) — sử dụng dữ liệu mẫu tĩnh (mock fixtures), chưa kết nối backend API.",
+  "description": "Giao diện React + TypeScript cho Đề tài 26 (ProjectCPM) kết nối trực tiếp REST API FastAPI (CPM, Bellman-Ford T5, PERT/Monte Carlo, Crashing Fulkerson, RCPSP & SRCPSP).",
   "type": "module",
   "scripts": {
     "dev": "vite",
